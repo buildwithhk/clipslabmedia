@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { ProjectItem, HeroSlideItem } from '../types';
-import { INITIAL_PROJECTS, INITIAL_SHOWREEL_URL, INITIAL_SHOWREEL_THUMBNAIL } from '../data/projects';
+import { INITIAL_PROJECTS, INITIAL_SHOWREEL_URL, INITIAL_SHOWREEL_THUMBNAIL, INITIAL_HERO_SLIDES } from '../data/projects';
 import { getEffectiveThumbnail } from '../utils/videoUtils';
 import { GOOGLE_SCRIPT_URL } from '../config/contact';
 
@@ -147,7 +147,9 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
     } catch {}
-    return buildDefaultHeroSlides(showreelVideoUrl, showreelThumbnail, projects);
+    return Array.isArray(INITIAL_HERO_SLIDES) && INITIAL_HERO_SLIDES.length > 0
+      ? normalizeHeroSlides(INITIAL_HERO_SLIDES)
+      : buildDefaultHeroSlides(showreelVideoUrl, showreelThumbnail, projects);
   });
 
   const [isSyncing, setIsSyncing] = useState<boolean>(false);

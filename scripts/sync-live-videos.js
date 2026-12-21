@@ -79,10 +79,18 @@ async function syncVideos() {
       }
     }
 
+    const resolvedHeroSlides =
+      Array.isArray(data.heroSlides) && data.heroSlides.length > 0
+        ? data.heroSlides
+        : Array.isArray(localExisting.heroSlides)
+          ? localExisting.heroSlides
+          : [];
+
     const mergedData = {
       ...data,
       showreelVideoUrl: resolvedShowreel || '/assets/sample-reel.mp4',
       showreelThumbnail: resolvedThumbnail || 'https://images.unsplash.com/photo-1574717024653-61fd2cf4d44d?q=80&w=1400&auto=format&fit=crop',
+      heroSlides: resolvedHeroSlides,
     };
 
     // 1. Update public/api/videos.json
@@ -91,10 +99,12 @@ async function syncVideos() {
     console.log(`[sync-live] Updated ${path.relative(rootDir, videosJsonPath)} (${data.projects.length} projects).`);
 
     // 2. Generate and update src/data/projects.ts
-    const tsContent = `import { ProjectItem } from '../types';
+    const tsContent = `import { ProjectItem, HeroSlideItem } from '../types';
 
 export const INITIAL_SHOWREEL_URL = ${JSON.stringify(mergedData.showreelVideoUrl)};
 export const INITIAL_SHOWREEL_THUMBNAIL = ${JSON.stringify(mergedData.showreelThumbnail)};
+
+export const INITIAL_HERO_SLIDES: HeroSlideItem[] = ${JSON.stringify(mergedData.heroSlides, null, 2)};
 
 export const INITIAL_PROJECTS: ProjectItem[] = ${JSON.stringify(data.projects, null, 2)};
 
