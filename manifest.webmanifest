@@ -1,0 +1,21 @@
+{
+  "name": "ClipsLab Media Studio",
+  "short_name": "ClipsLab",
+  "description": "ClipsLab Media — Video Editing, AI Ad Production & Owner CRM",
+  "start_url": "/#admin",
+  "display": "standalone",
+  "background_color": "#080808",
+  "theme_color": "#FF0054",
+  "icons": [
+    {
+      "src": "/assets/clips-lab-logo.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/assets/clips-lab-logo.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
