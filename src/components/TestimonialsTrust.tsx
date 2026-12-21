@@ -19,14 +19,7 @@ export const TestimonialsTrust: React.FC<TestimonialsTrustProps> = ({ onStartPro
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Section Header */}
-        <div className="max-w-3xl mb-12 sm:mb-16">
-          <div
-            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-widest font-bold mb-4 border ${
-              isLight ? 'bg-white border-[#E5E0D8] text-[#390099]' : 'bg-[#161616] border-white/10 text-[#AAFF00]'
-            }`}
-          >
-            <span>INTEGRITY & STANDARDS</span>
-          </div>
+        <div className="max-w-3xl mb-8 sm:mb-10">
           <h2 className="font-heading font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.05] uppercase mb-4 sm:mb-6">
             TRUST BUILT ON<br />
             <span

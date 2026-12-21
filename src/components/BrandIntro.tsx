@@ -56,16 +56,6 @@ export const BrandIntro: React.FC = () => {
           
           {/* Left: What We Do */}
           <div className="lg:col-span-6 space-y-4 sm:space-y-6">
-            <div
-              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-widest border ${
-                isLight
-                  ? 'bg-white border-[#E5E0D8] text-[#390099] font-bold'
-                  : 'bg-[#181818] border-white/10 text-[#FF0054]'
-              }`}
-            >
-              <span>WHAT WE DO</span>
-            </div>
-
             <h2 className="font-heading font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.05] uppercase">
               THE NEW LANGUAGE<br />
               OF BRAND<br />

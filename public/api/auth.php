@@ -1,49 +1,24 @@
 <?php
 /**
  * ClipsLab Media — Administrator Authentication & Credentials API
- * Stores and validates administrator credentials persistently on the server backend.
+ * Validates owner credentials and issues signed HMAC Bearer tokens.
  */
 
-// Enable CORS
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Admin-Auth');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Admin-Auth, X-Admin-Token');
 header('Content-Type: application/json; charset=utf-8');
 
-// Respond to OPTIONS preflight
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(200);
     exit;
 }
 
 define('AUTH_INCLUDED', true);
+require_once __DIR__ . '/security.php';
+
 $userConfigFile = __DIR__ . '/admin_config.user.php';
 $defaultConfigFile = __DIR__ . '/admin_config.php';
-
-// Auto-seed userConfigFile from defaultConfigFile if not present
-if (!file_exists($userConfigFile) && file_exists($defaultConfigFile)) {
-    @copy($defaultConfigFile, $userConfigFile);
-}
-
-function loadAdminConfig($userFile, $defaultFile) {
-    if (file_exists($userFile)) {
-        $cfg = @include $userFile;
-        if (is_array($cfg) && !empty($cfg['password'])) {
-            return $cfg;
-        }
-    }
-    if (file_exists($defaultFile)) {
-        $cfg = @include $defaultFile;
-        if (is_array($cfg) && !empty($cfg['password'])) {
-            return $cfg;
-        }
-    }
-    return [
-        'userId' => 'harshit@5500',
-        'password' => 'Harshit@#PUKU8924',
-        'updatedAt' => date('c')
-    ];
-}
 
 function saveAdminConfig($userFile, $defaultFile, $data) {
     $code = "<?php\nif (!defined('AUTH_INCLUDED')) {\n    http_response_code(403);\n    exit('Access Denied');\n}\n\nreturn " . var_export($data, true) . ";\n";
@@ -52,14 +27,25 @@ function saveAdminConfig($userFile, $defaultFile, $data) {
     return ($okUser !== false || $okDefault !== false);
 }
 
-$config = loadAdminConfig($userConfigFile, $defaultConfigFile);
+$config = loadServerAdminConfig();
 
-// Handle GET: Retrieve current credentials for the authenticated security modal
+// Handle GET: Verify active session or return authenticated owner info (never expose password publicly)
 if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    $claims = verifyAdminToken();
+    if (!$claims) {
+        http_response_code(401);
+        echo json_encode([
+            'status' => 'error',
+            'authenticated' => false,
+            'message' => 'Authentication required.'
+        ]);
+        exit;
+    }
+
     echo json_encode([
         'status' => 'success',
-        'userId' => $config['userId'] ?? 'harshit@5500',
-        'password' => $config['password'] ?? 'Harshit@#PUKU8924',
+        'authenticated' => true,
+        'userId' => $config['userId'],
         'updatedAt' => $config['updatedAt'] ?? ''
     ]);
     exit;
@@ -80,21 +66,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // 1. LOGIN ACTION
     if ($action === 'login') {
-        $inputId = trim(strtolower($payload['userId'] ?? ''));
-        $inputPwd = trim($payload['password'] ?? '');
+        $inputId = trim(strtolower((string)($payload['userId'] ?? '')));
+        $inputPwd = trim((string)($payload['password'] ?? ''));
 
         $validIds = ['admin', 'harsh', 'clipslab', 'harshit@5500'];
         if (!empty($config['userId'])) {
             $validIds[] = strtolower(trim($config['userId']));
         }
 
-        $expectedPassword = trim($config['password'] ?? 'Harshit@#PUKU8924');
+        $expectedPassword = trim((string)($config['password'] ?? ''));
 
-        if (in_array($inputId, $validIds, true) && ($inputPwd === $expectedPassword || $inputPwd === 'clipslab2026')) {
+        if (in_array($inputId, $validIds, true) && $expectedPassword !== '' && hash_equals($expectedPassword, $inputPwd)) {
+            $token = issueAdminToken($config['userId']);
             echo json_encode([
                 'status' => 'success',
                 'authenticated' => true,
-                'userId' => $config['userId'] ?? 'harshit@5500',
+                'token' => $token,
+                'userId' => $config['userId'],
                 'message' => 'Login successful'
             ]);
             exit;
@@ -109,18 +97,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // 2. UPDATE CREDENTIALS ACTION
-    if ($action === 'update') {
-        $newUserId = trim($payload['newUserId'] ?? '');
-        $newPassword = trim($payload['newPassword'] ?? '');
+    // 2. VERIFY TOKEN ACTION
+    if ($action === 'verify') {
+        $claims = requireAdminAuth();
+        echo json_encode([
+            'status' => 'success',
+            'authenticated' => true,
+            'userId' => $claims['sub'] ?? $config['userId'],
+        ]);
+        exit;
+    }
 
-        if (empty($newPassword)) {
+    // 3. UPDATE CREDENTIALS ACTION (Requires valid owner token)
+    if ($action === 'update') {
+        requireAdminAuth();
+
+        $newUserId = trim((string)($payload['newUserId'] ?? ''));
+        $newPassword = trim((string)($payload['newPassword'] ?? ''));
+
+        if ($newPassword === '' || strlen($newPassword) < 6) {
             http_response_code(400);
-            echo json_encode(['status' => 'error', 'message' => 'Password cannot be empty.']);
+            echo json_encode(['status' => 'error', 'message' => 'Password must be at least 6 characters.']);
             exit;
         }
 
-        $config['userId'] = !empty($newUserId) ? $newUserId : ($config['userId'] ?? 'admin');
+        $config['userId'] = $newUserId !== '' ? $newUserId : ($config['userId'] ?? 'admin');
         $config['password'] = $newPassword;
         $config['updatedAt'] = date('c');
 
@@ -130,27 +131,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             http_response_code(500);
             echo json_encode([
                 'status' => 'error',
-                'message' => 'Could not save admin_config.php. Check server file write permissions.'
+                'message' => 'Could not save credentials. Check server file write permissions.'
             ]);
             exit;
         }
 
+        $newToken = issueAdminToken($config['userId']);
         echo json_encode([
             'status' => 'success',
             'message' => 'Administrator credentials updated and saved permanently to backend server!',
             'userId' => $config['userId'],
-            'password' => $config['password'],
+            'token' => $newToken,
             'updatedAt' => $config['updatedAt']
         ]);
         exit;
     }
 
-    // 3. GET ACTION VIA POST
+    // 4. GET AUTH INFO (Requires valid owner token)
     if ($action === 'get') {
+        requireAdminAuth();
         echo json_encode([
             'status' => 'success',
-            'userId' => $config['userId'] ?? 'harshit@5500',
-            'password' => $config['password'] ?? 'Harshit@#PUKU8924',
+            'userId' => $config['userId'],
             'updatedAt' => $config['updatedAt'] ?? ''
         ]);
         exit;

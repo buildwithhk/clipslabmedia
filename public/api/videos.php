@@ -97,11 +97,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     $projects = isset($payload['projects']) && is_array($payload['projects']) ? $payload['projects'] : ($existing['projects'] ?? []);
+    $heroSlides = isset($payload['heroSlides']) && is_array($payload['heroSlides']) ? $payload['heroSlides'] : ($existing['heroSlides'] ?? []);
 
     $dataToSave = [
         'status' => 'success',
         'showreelVideoUrl' => $showreelUrl,
         'showreelThumbnail' => $showreelThumb,
+        'heroSlides' => $heroSlides,
         'projects' => $projects,
         'updatedAt' => date('c')
     ];

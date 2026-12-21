@@ -8,11 +8,11 @@ export const GOOGLE_SCRIPT_URL = (
 ).trim();
 
 export const PROJECT_TYPES = [
-  'AI Commercial Production',
-  'Product Filmmaking',
-  'Creative Direction',
-  'AI Video Production',
-  'Brand Visual Storytelling',
+  'Short-Form Video Editing',
+  'Long-Form Video Editing',
+  'AI Ad Production',
+  'AI Product Commercial',
+  'YouTube & Podcast Editing',
   'Social Media Video Content',
   'Other Creative Collaboration',
 ] as const;

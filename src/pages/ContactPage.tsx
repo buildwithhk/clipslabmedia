@@ -2,7 +2,11 @@ import React from 'react';
 import { ContactSection } from '../components/ContactSection';
 import { useTheme } from '../context/ThemeContext';
 
-export const ContactPage: React.FC = () => {
+interface ContactPageProps {
+  onStartProject?: (serviceName?: string) => void;
+}
+
+export const ContactPage: React.FC<ContactPageProps> = ({ onStartProject }) => {
   const { theme } = useTheme();
   const isLight = theme === 'light';
 
@@ -12,7 +16,7 @@ export const ContactPage: React.FC = () => {
         isLight ? 'bg-[#F7F6F2] text-[#121212]' : 'bg-[#080808] text-white'
       }`}
     >
-      <ContactSection />
+      <ContactSection onStartProject={onStartProject} />
     </div>
   );
 };

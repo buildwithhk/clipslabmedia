@@ -33,17 +33,7 @@ export const CampaignsPage: React.FC<CampaignsPageProps> = ({ onStartCampaignPla
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Page Header */}
-        <div className="max-w-3xl mb-12 sm:mb-16">
-          <div
-            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-widest font-bold mb-4 sm:mb-6 border ${
-              isLight
-                ? 'bg-white border-[#E5E0D8] text-[#390099]'
-                : 'bg-[#161616] border-white/10 text-[#FF0054]'
-            }`}
-          >
-            <span>FULL CAMPAIGN MACHINE</span>
-          </div>
-
+        <div className="max-w-3xl mb-8 sm:mb-10">
           <h1 className="font-heading font-extrabold text-4xl sm:text-6xl md:text-7xl tracking-tight leading-[0.98] uppercase mb-4 sm:mb-6">
             FROM PRODUCT IDEA<br />
             <span className="font-editorial-serif italic font-normal lowercase text-[#FF0054]">

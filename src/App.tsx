@@ -8,11 +8,12 @@ import { ServicesPage } from './pages/ServicesPage';
 import { WorkPage } from './pages/WorkPage';
 import { AboutPage } from './pages/AboutPage';
 import { ContactPage } from './pages/ContactPage';
+import { BookPage } from './pages/BookPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { ProjectModal } from './components/ProjectModal';
 import { VideoPlayerModal } from './components/VideoPlayerModal';
 import { ContactFormModal } from './components/ContactFormModal';
-import { ProjectItem } from './types';
+import { ProjectItem, ServiceCategory } from './types';
 import { ArrowUp } from 'lucide-react';
 
 function AppContent() {
@@ -21,6 +22,8 @@ function AppContent() {
   const { projects } = usePortfolio();
 
   const [currentPage, setCurrentPage] = useState<string>('home');
+  const [focusedServiceId, setFocusedServiceId] = useState<string | undefined>(undefined);
+  const [workCategoryFilter, setWorkCategoryFilter] = useState<'All' | ServiceCategory>('All');
   const [selectedProject, setSelectedProject] = useState<ProjectItem | null>(null);
 
   // Video player state
@@ -40,14 +43,30 @@ function AppContent() {
   useEffect(() => {
     const handleHashChange = () => {
       const hash = window.location.hash.replace('#', '').toLowerCase();
-      if (['home', 'services', 'work', 'about', 'contact', 'admin', 'dashboard'].includes(hash)) {
+      if (['home', 'services', 'work', 'about', 'contact', 'book', 'admin', 'dashboard'].includes(hash)) {
         setCurrentPage(hash === 'dashboard' ? 'admin' : hash);
+        if (hash === 'services') setFocusedServiceId(undefined);
+        if (hash === 'work') setWorkCategoryFilter('All');
+      } else if (hash.startsWith('services/')) {
+        const serviceId = hash.replace('services/', '');
+        setFocusedServiceId(serviceId);
+        setCurrentPage('services');
       } else if (hash.startsWith('work/')) {
         const slug = hash.replace('work/', '');
-        const found = projects.find((p) => p.slug === slug || p.id === slug);
-        if (found) {
-          setSelectedProject(found);
+        const categoryMap: Record<string, ServiceCategory> = {
+          'short-form': 'Short-Form Editing',
+          'long-form': 'Long-Form Editing',
+          'ai-ads': 'AI Ad Production',
+        };
+        if (categoryMap[slug]) {
+          setWorkCategoryFilter(categoryMap[slug]);
           setCurrentPage('work');
+        } else {
+          const found = projects.find((p) => p.slug === slug || p.id === slug);
+          if (found) {
+            setSelectedProject(found);
+            setCurrentPage('work');
+          }
         }
       }
     };
@@ -84,7 +103,30 @@ function AppContent() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const navigateTo = (page: string) => {
+  const navigateTo = (page: string, subTarget?: string) => {
+    if (page === 'services' && subTarget) {
+      setFocusedServiceId(subTarget);
+      setCurrentPage('services');
+      window.location.hash = `services/${subTarget}`;
+      return;
+    }
+
+    if (page === 'work' && subTarget) {
+      const cat = subTarget as ServiceCategory;
+      setWorkCategoryFilter(cat);
+      setCurrentPage('work');
+      const slugMap: Record<string, string> = {
+        'Short-Form Editing': 'short-form',
+        'Long-Form Editing': 'long-form',
+        'AI Ad Production': 'ai-ads',
+      };
+      window.location.hash = `work/${slugMap[cat] || 'all'}`;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    setFocusedServiceId(undefined);
+    if (page === 'work') setWorkCategoryFilter('All');
     setCurrentPage(page);
     window.location.hash = page;
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -121,7 +163,7 @@ function AppContent() {
       <main className="flex-grow">
         {currentPage === 'home' && (
           <HomePage
-            onStartProject={() => handleOpenProjectIntake('')}
+            onStartProject={(serviceName) => handleOpenProjectIntake(serviceName || '')}
             onExploreWork={() => {
               const el = document.getElementById('work-section');
               if (el) {
@@ -133,6 +175,7 @@ function AppContent() {
             onSelectProject={(project) => setSelectedProject(project)}
             onPlayVideo={handleOpenVideo}
             onSelectService={(serviceName) => handleOpenProjectIntake(serviceName)}
+            onExploreService={(serviceId) => navigateTo('services', serviceId)}
             onNavigateToWork={() => navigateTo('work')}
           />
         )}
@@ -141,7 +184,8 @@ function AppContent() {
           <WorkPage
             onSelectProject={(project) => setSelectedProject(project)}
             onPlayVideo={handleOpenVideo}
-            onStartProject={() => handleOpenProjectIntake('')}
+            onStartProject={(serviceName) => handleOpenProjectIntake(serviceName || '')}
+            initialCategory={workCategoryFilter}
           />
         )}
 
@@ -155,10 +199,15 @@ function AppContent() {
         {currentPage === 'services' && (
           <ServicesPage
             onStartProject={(serviceName) => handleOpenProjectIntake(serviceName || '')}
+            focusedServiceId={focusedServiceId}
           />
         )}
 
-        {currentPage === 'contact' && <ContactPage />}
+        {currentPage === 'contact' && (
+          <ContactPage onStartProject={(serviceName) => handleOpenProjectIntake(serviceName || '')} />
+        )}
+
+        {currentPage === 'book' && <BookPage initialService={contactInitialService} />}
 
         {currentPage === 'admin' && (
           <AdminDashboardPage
@@ -201,6 +250,7 @@ function AppContent() {
       {/* Floating Back to Top Button */}
       {showBackToTop && (
         <button
+          type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           className={`fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 p-2.5 sm:p-3 rounded-full hover:scale-110 transition-all duration-300 cursor-pointer shadow-xl ${
             isLight

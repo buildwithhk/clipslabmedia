@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { ArrowRight, ArrowDown } from 'lucide-react';
 import { WORKFLOW_STAGES } from '../data/workflow';
 import { WorkflowStage } from '../types';
 import { useTheme } from '../context/ThemeContext';
@@ -8,177 +9,183 @@ export const WorkflowSection: React.FC = () => {
   const { theme } = useTheme();
   const isLight = theme === 'light';
 
-  const [selectedStageId, setSelectedStageId] = useState<string>('brief');
-
-  const currentStage = WORKFLOW_STAGES.find((s: WorkflowStage) => s.id === selectedStageId) || WORKFLOW_STAGES[0];
+  const [selectedStageId, setSelectedStageId] = useState<string>(WORKFLOW_STAGES[0].id);
 
   return (
     <section
-      className={`py-10 sm:py-14 lg:py-16 border-b transition-colors duration-200 relative ${
-        isLight ? 'bg-[#F0EDE7] border-[#E5E0D8] text-[#171717]' : 'bg-[#0a0a0a] border-white/10 text-white'
+      id="workflow-section"
+      className={`py-12 sm:py-16 lg:py-20 border-b transition-colors duration-200 relative ${
+        isLight
+          ? 'bg-[#EFECE6] border-[#E2DDD5] text-[#121212]'
+          : 'bg-[#0A0A0A] border-white/10 text-white'
       }`}
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-16">
-          <div
-            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-widest font-bold mb-4 border ${
-              isLight ? 'bg-white border-[#E5E0D8] text-[#390099]' : 'bg-[#161616] border-white/10 text-[#AAFF00]'
+        <div className="flex flex-col md:flex-row md:items-end justify-between mb-6 sm:mb-7 gap-6">
+          <div>
+            <h2 className="font-heading font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.05] uppercase">
+              FROM IDEA TO{' '}
+              <span className="font-editorial-serif italic font-normal lowercase tracking-normal text-[#FF0054]">
+                final cut
+              </span>
+              <span className="text-[#FF0054]">.</span>
+            </h2>
+          </div>
+
+          <p
+            className={`max-w-md text-xs sm:text-sm md:text-base leading-relaxed ${
+              isLight ? 'text-[#5E5A53]' : 'text-neutral-400'
             }`}
           >
-            <span>OPERATIONAL DISCIPLINE</span>
-          </div>
-          <h2 className="font-heading font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.05] uppercase mb-4">
-            CREATIVITY MEETS<br />
-            <span
-              className={`font-editorial-serif italic font-normal lowercase ${
-                isLight ? 'text-[#FF0054]' : 'text-[#AAFF00]'
-              }`}
-            >
-              intelligent production.
-            </span>
-          </h2>
-          <p className={`text-xs sm:text-sm md:text-base leading-relaxed max-w-2xl mx-auto ${isLight ? 'text-[#6E6860]' : 'text-neutral-400'}`}>
-            Every commercial campaign moves through a disciplined 7-stage neural pipeline designed to eliminate guesswork, speed up turnaround, and ensure extraordinary creative execution.
+            A streamlined creative process designed to turn ideas into impactful videos.
           </p>
         </div>
 
-        {/* Visual Workflow Stage Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 mb-8 sm:mb-10">
+        {/* Connected Step-by-Step Bar (Interactive Step Pills + Arrows) */}
+        <div className="hidden sm:flex items-center justify-between gap-2 mb-6 px-2">
           {WORKFLOW_STAGES.map((stage: WorkflowStage, idx: number) => {
             const isSelected = selectedStageId === stage.id;
             return (
-              <button
-                key={stage.id}
-                type="button"
-                onClick={() => setSelectedStageId(stage.id)}
-                className={`p-3 sm:p-4 rounded-xl text-left transition-all duration-200 border flex flex-col justify-between h-24 sm:h-28 cursor-pointer ${
-                  isSelected
-                    ? isLight
-                      ? 'bg-white text-[#171717] border-[#390099] shadow-md scale-[1.02] ring-1 ring-[#390099]'
-                      : 'bg-[#181818] text-white border-[#AAFF00] shadow-[0_0_20px_rgba(170,255,0,0.15)] scale-[1.02]'
-                    : isLight
-                    ? 'bg-[#FAF9F6] text-[#6E6860] border-[#E5E0D8] hover:border-[#390099]/40 hover:text-[#171717]'
-                    : 'bg-[#121212] text-neutral-400 border-white/10 hover:border-white/25 hover:text-white'
-                }`}
-              >
-                <div className="flex items-center justify-between w-full">
-                  <span
-                    className={`text-[10px] font-mono font-bold ${
-                      isSelected
-                        ? isLight
-                          ? 'text-[#390099]'
-                          : 'text-[#AAFF00]'
-                        : isLight
-                        ? 'text-[#8C857B]'
-                        : 'text-neutral-500'
-                    }`}
-                  >
+              <React.Fragment key={`pill-${stage.id}`}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedStageId(stage.id)}
+                  className={`px-4 py-2 rounded-full text-xs font-mono uppercase tracking-wider font-bold border transition-all cursor-pointer flex items-center gap-2 flex-shrink-0 ${
+                    isSelected
+                      ? isLight
+                        ? 'bg-[#121212] text-white border-[#121212] shadow-sm'
+                        : 'bg-[#FF0054] text-white border-[#FF0054] shadow-sm'
+                      : isLight
+                      ? 'bg-white text-[#5E5A53] border-[#E2DDD5] hover:border-[#121212] hover:text-[#121212]'
+                      : 'bg-[#141414] text-neutral-400 border-white/10 hover:border-white/30 hover:text-white'
+                  }`}
+                >
+                  <span className={isSelected ? 'text-[#FF0054] dark:text-white' : 'text-[#FF0054]'}>
                     0{idx + 1}
                   </span>
-                  {idx < WORKFLOW_STAGES.length - 1 && (
-                    <ArrowRight
-                      className={`w-3 h-3 hidden lg:block ${
-                        isSelected
-                          ? isLight
-                            ? 'text-[#390099]'
-                            : 'text-[#AAFF00]'
-                          : isLight
-                          ? 'text-[#C4BEB5]'
-                          : 'text-neutral-600'
+                  <span>{stage.title}</span>
+                </button>
+
+                {idx < WORKFLOW_STAGES.length - 1 && (
+                  <div className="flex-1 flex items-center gap-1 min-w-[20px]">
+                    <div
+                      className={`h-[2px] flex-1 rounded-full ${
+                        isLight ? 'bg-[#D6CFC3]' : 'bg-white/15'
                       }`}
                     />
-                  )}
-                </div>
-                <div>
-                  <p className="font-heading font-bold text-xs sm:text-sm leading-tight uppercase truncate">
-                    {stage.title}
-                  </p>
-                  <p
-                    className={`text-[9px] sm:text-[10px] font-mono truncate mt-0.5 ${
-                      isSelected
-                        ? isLight
-                          ? 'text-[#FF0054] font-bold'
-                          : 'text-[#AAFF00]'
-                        : isLight
-                        ? 'text-[#8C857B]'
-                        : 'text-neutral-500'
-                    }`}
-                  >
-                    {stage.subtitle}
-                  </p>
-                </div>
-              </button>
+                    <ArrowRight className="w-4 h-4 text-[#FF0054] flex-shrink-0 stroke-[2.5]" />
+                  </div>
+                )}
+              </React.Fragment>
             );
           })}
         </div>
 
-        {/* Interactive Detailed Stage Viewer */}
-        <div
-          className={`rounded-2xl border p-5 sm:p-8 lg:p-10 shadow-2xl ${
-            isLight ? 'bg-white border-[#E5E0D8] text-[#171717]' : 'bg-[#121212] border-white/10 text-white'
-          }`}
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
-            
-            {/* Left: What Happens */}
-            <div className="lg:col-span-5 space-y-3 sm:space-y-4">
-              <span
-                className={`text-[11px] sm:text-xs font-mono uppercase tracking-widest font-bold block ${
-                  isLight ? 'text-[#390099]' : 'text-[#AAFF00]'
-                }`}
-              >
-                Stage Deep Dive // {currentStage.title}
-              </span>
-              <h3 className="font-heading font-extrabold text-2xl sm:text-3xl">
-                What Happens During {currentStage.title}
-              </h3>
-              <p className={`text-xs sm:text-sm md:text-base leading-relaxed ${isLight ? 'text-[#4A453E]' : 'text-neutral-300'}`}>
-                {currentStage.description}
-              </p>
-            </div>
+        {/* 4-Step Pipeline Cards with Visible Connecting Arrows */}
+        <div className="relative">
+          {/* Desktop horizontal connector line behind cards */}
+          <div
+            aria-hidden="true"
+            className={`hidden lg:block absolute top-1/2 left-8 right-8 h-[2px] -translate-y-1/2 pointer-events-none ${
+              isLight ? 'bg-[#D8D2C7]' : 'bg-white/10'
+            }`}
+          />
 
-            {/* Middle: What is Delivered */}
-            <div
-              className={`lg:col-span-4 p-4 sm:p-6 rounded-xl border space-y-3 ${
-                isLight ? 'bg-[#FAF9F6] border-[#E5E0D8]' : 'bg-[#181818] border-white/5'
-              }`}
-            >
-              <p className={`text-xs font-mono uppercase tracking-wider font-bold ${isLight ? 'text-[#FF5400]' : 'text-[#FFA670]'}`}>
-                Tangible Deliverables
-              </p>
-              <div className="space-y-2">
-                {currentStage.deliverables.map((item: string, idx: number) => (
-                  <div key={idx} className="flex items-center gap-2 text-xs sm:text-sm font-medium">
-                    <CheckCircle2
-                      className={`w-4 h-4 flex-shrink-0 ${
-                        isLight ? 'text-[#FF0054]' : 'text-[#AAFF00]'
-                      }`}
-                    />
-                    <span className={isLight ? 'text-[#171717]' : 'text-neutral-200'}>{item}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
+          <div className="flex flex-col lg:flex-row items-stretch gap-3 lg:gap-0">
+            {WORKFLOW_STAGES.map((stage: WorkflowStage, idx: number) => {
+              const isSelected = selectedStageId === stage.id;
+              return (
+                <React.Fragment key={stage.id}>
+                  <motion.button
+                    type="button"
+                    initial={{ opacity: 0, y: 20 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true, margin: '-30px' }}
+                    transition={{ duration: 0.4, delay: idx * 0.06 }}
+                    onClick={() => setSelectedStageId(stage.id)}
+                    className={`relative z-10 flex-1 p-6 rounded-3xl text-left transition-all duration-300 border flex flex-col justify-start cursor-pointer ${
+                      isSelected
+                        ? isLight
+                          ? 'bg-white text-[#121212] border-[#121212] ring-1 ring-[#121212] shadow-card-lift'
+                          : 'bg-[#151515] text-white border-[#FF0054] ring-1 ring-[#FF0054]/40 shadow-glow-pink'
+                        : isLight
+                        ? 'bg-[#FAF9F6] text-[#5E5A53] border-[#E2DDD5] hover:border-[#121212] hover:bg-white'
+                        : 'bg-[#121212] text-neutral-400 border-white/10 hover:border-white/30 hover:text-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between w-full mb-4">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold uppercase tracking-widest ${
+                          isSelected
+                            ? 'bg-[#FF0054] text-white'
+                            : isLight
+                            ? 'bg-[#EFECE6] text-[#121212]'
+                            : 'bg-white/10 text-white'
+                        }`}
+                      >
+                        STEP 0{idx + 1}
+                      </span>
 
-            {/* Right: Strategic Impact */}
-            <div
-              className={`lg:col-span-3 p-4 sm:p-6 border rounded-xl space-y-3 ${
-                isLight ? 'bg-[#F0EDE7] border-[#E5E0D8]' : 'bg-[#141414] border-white/10'
-              }`}
-            >
-              <p className={`text-xs font-mono uppercase tracking-wider font-bold ${isLight ? 'text-[#390099]' : 'text-[#EEF23A]'}`}>
-                Strategic Impact
-              </p>
-              <p className={`text-xs sm:text-sm leading-relaxed font-normal ${isLight ? 'text-[#4A453E]' : 'text-neutral-300'}`}>
-                {currentStage.contribution}
-              </p>
-            </div>
+                      <span className="text-[10px] font-mono uppercase tracking-widest text-[#FF0054] font-bold">
+                        {idx < WORKFLOW_STAGES.length - 1 ? 'NEXT →' : 'FINISH ✓'}
+                      </span>
+                    </div>
 
+                    <div className="space-y-2">
+                      <h3
+                        className={`font-heading font-extrabold text-xl uppercase tracking-tight ${
+                          isLight ? 'text-[#121212]' : 'text-white'
+                        }`}
+                      >
+                        {stage.title}
+                      </h3>
+                      <p className="text-xs font-mono uppercase tracking-wider text-[#FF0054] font-semibold">
+                        {stage.subtitle}
+                      </p>
+                      <p
+                        className={`text-xs sm:text-sm leading-relaxed pt-1 ${
+                          isLight ? 'text-[#5E5A53]' : 'text-neutral-400'
+                        }`}
+                      >
+                        {stage.description}
+                      </p>
+                    </div>
+                  </motion.button>
+
+                  {/* Visible Arrow Connector Between Cards */}
+                  {idx < WORKFLOW_STAGES.length - 1 && (
+                    <div className="relative z-20 flex items-center justify-center lg:px-2 py-0.5 lg:py-0 flex-shrink-0">
+                      {/* Desktop Horizontal Arrow Badge */}
+                      <div
+                        className={`hidden lg:flex w-8 h-8 rounded-full border items-center justify-center shadow-sm ${
+                          isLight
+                            ? 'bg-white border-[#121212]/25 text-[#FF0054]'
+                            : 'bg-[#181818] border-white/20 text-[#FF0054]'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <ArrowRight className="w-4 h-4 stroke-[2.5]" />
+                      </div>
+
+                      {/* Mobile / Tablet Vertical Flow Arrow */}
+                      <div
+                        className={`flex lg:hidden w-8 h-8 rounded-full border items-center justify-center shadow-xs ${
+                          isLight
+                            ? 'bg-white border-[#121212]/20 text-[#FF0054]'
+                            : 'bg-[#181818] border-white/20 text-[#FF0054]'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <ArrowDown className="w-4 h-4 stroke-[2.5]" />
+                      </div>
+                    </div>
+                  )}
+                </React.Fragment>
+              );
+            })}
           </div>
         </div>
-
       </div>
     </section>
   );

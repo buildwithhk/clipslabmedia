@@ -19,11 +19,11 @@ Your website forms (`ContactSection` and `ContactFormModal`) are wired to send s
 
 ## 2. Authorize & Test Once
 
-1. In the Apps Script toolbar dropdown next to **Debug**, select **`testSetup`** and click **Run**.
+1. In the Apps Script toolbar dropdown next to **Debug**, select **`testSetup`** and click **Run** (this appends a test row across all 27 **Start a Project** columns in `Sheet1` and sends a test email).
 2. Click **Review permissions** → choose your Google account → if Google shows *"Google hasn't verified this app"*, click **Advanced → Go to ... (unsafe)** → **Allow**.
 3. Verify that:
-   - A test row appeared in your Google Sheet.
-   - A test notification email arrived in your inbox.
+   - A test row appeared across columns `A`–`AA` in `Sheet1` of your Google Sheet.
+   - A test notification email arrived in your inbox (`contact@clipslabmedia.com`).
    *(You can delete the test row from the sheet afterward.)*
 
 ## 3. Deploy as a Web App

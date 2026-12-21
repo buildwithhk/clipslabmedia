@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { ProjectItem } from '../types';
+import { ProjectItem, HeroSlideItem } from '../types';
 import { INITIAL_PROJECTS, INITIAL_SHOWREEL_URL, INITIAL_SHOWREEL_THUMBNAIL } from '../data/projects';
 import { getEffectiveThumbnail } from '../utils/videoUtils';
 import { GOOGLE_SCRIPT_URL } from '../config/contact';
@@ -16,12 +16,15 @@ interface PortfolioContextType {
   setShowreelVideoUrl: (url: string) => void;
   showreelThumbnail: string;
   setShowreelThumbnail: (url: string) => void;
+  heroSlides: HeroSlideItem[];
+  setHeroSlides: (slides: HeroSlideItem[]) => void;
   exportProjectsJSON: () => string;
   importProjectsJSON: (jsonStr: string) => boolean;
   syncToServer: (
     customShowreelUrl?: string,
     customShowreelThumb?: string,
-    customProjects?: ProjectItem[]
+    customProjects?: ProjectItem[],
+    customHeroSlides?: HeroSlideItem[]
   ) => Promise<boolean>;
   isSyncing: boolean;
   lastSyncedAt: string | null;
@@ -30,6 +33,67 @@ interface PortfolioContextType {
 const STORAGE_KEY = 'clipslab_portfolio_projects_v3';
 const SHOWREEL_VIDEO_KEY = 'clipslab_showreel_video_url_v2';
 const SHOWREEL_THUMB_KEY = 'clipslab_showreel_thumb_url_v2';
+const HERO_SLIDES_KEY = 'clipslab_hero_slides_v1';
+
+function buildDefaultHeroSlides(
+  showreelUrl: string,
+  showreelThumb: string,
+  projectList: ProjectItem[]
+): HeroSlideItem[] {
+  const slide1: HeroSlideItem = {
+    id: 'hero-slide-1',
+    kicker: 'WATCH STUDIO REEL',
+    title: 'Editing • Storytelling • AI Ads',
+    videoUrl: showreelUrl || '/assets/sample-reel.mp4',
+    thumbnail: getEffectiveThumbnail(showreelUrl, showreelThumb),
+    format: '16:9',
+    hidden: false,
+  };
+
+  const featured = projectList.find((p) => (p.fullVideoUrl || p.videoPreviewUrl)?.trim());
+  if (!featured) {
+    return [slide1];
+  }
+
+  const featuredUrl = featured.fullVideoUrl || featured.videoPreviewUrl;
+  const featuredFormat =
+    featured.format === '9:16' ||
+    featured.aspectRatio === '9:16' ||
+    featured.aspectRatio === 'portrait'
+      ? '9:16'
+      : '16:9';
+
+  return [
+    slide1,
+    {
+      id: 'hero-slide-2',
+      kicker: 'FEATURED WORK',
+      title: featured.title,
+      videoUrl: featuredUrl,
+      thumbnail: getEffectiveThumbnail(featuredUrl, featured.thumbnail),
+      format: featuredFormat,
+      hidden: false,
+    },
+  ];
+}
+
+function normalizeHeroSlides(raw: any[]): HeroSlideItem[] {
+  return raw
+    .filter((item) => item && typeof item === 'object')
+    .slice(0, 2)
+    .map((item, idx) => {
+      const videoUrl = String(item.videoUrl || '').trim();
+      return {
+        id: String(item.id || `hero-slide-${idx + 1}`),
+        kicker: String(item.kicker || (idx === 0 ? 'WATCH STUDIO REEL' : 'FEATURED WORK')),
+        title: String(item.title || (idx === 0 ? 'Editing • Storytelling • AI Ads' : 'Featured Work')),
+        videoUrl,
+        thumbnail: getEffectiveThumbnail(videoUrl, String(item.thumbnail || '').trim() || undefined),
+        format: item.format === '9:16' ? '9:16' : '16:9',
+        hidden: Boolean(item.hidden),
+      };
+    });
+}
 
 const PortfolioContext = createContext<PortfolioContextType | undefined>(undefined);
 
@@ -73,6 +137,19 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return getEffectiveThumbnail(savedVideo, savedThumb || INITIAL_SHOWREEL_THUMBNAIL || undefined);
   });
 
+  const [heroSlides, setHeroSlidesState] = useState<HeroSlideItem[]>(() => {
+    try {
+      const savedSlides = localStorage.getItem(HERO_SLIDES_KEY);
+      if (savedSlides) {
+        const parsed = JSON.parse(savedSlides);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return normalizeHeroSlides(parsed);
+        }
+      }
+    } catch {}
+    return buildDefaultHeroSlides(showreelVideoUrl, showreelThumbnail, projects);
+  });
+
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
@@ -80,6 +157,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const projectsRef = useRef(projects);
   const showreelVideoUrlRef = useRef(showreelVideoUrl);
   const showreelThumbRef = useRef(showreelThumbnail);
+  const heroSlidesRef = useRef(heroSlides);
 
   useEffect(() => {
     projectsRef.current = projects;
@@ -92,6 +170,10 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   useEffect(() => {
     showreelThumbRef.current = showreelThumbnail;
   }, [showreelThumbnail]);
+
+  useEffect(() => {
+    heroSlidesRef.current = heroSlides;
+  }, [heroSlides]);
 
   // Fetch live videos from server on initial website mount
   useEffect(() => {
@@ -139,6 +221,12 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           localStorage.setItem(STORAGE_KEY, JSON.stringify(mapped));
         }
 
+        if (Array.isArray(data.heroSlides) && data.heroSlides.length > 0) {
+          const normalizedSlides = normalizeHeroSlides(data.heroSlides);
+          setHeroSlidesState(normalizedSlides);
+          localStorage.setItem(HERO_SLIDES_KEY, JSON.stringify(normalizedSlides));
+        }
+
         setLastSyncedAt(new Date().toLocaleTimeString());
       } catch {
         // Fallback silently to localStorage / INITIAL_PROJECTS when running locally without PHP
@@ -155,7 +243,8 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const syncToServer = async (
     customShowreelUrl?: string,
     customShowreelThumb?: string,
-    customProjects?: ProjectItem[]
+    customProjects?: ProjectItem[],
+    customHeroSlides?: HeroSlideItem[]
   ): Promise<boolean> => {
     const localSaved = localStorage.getItem(SHOWREEL_VIDEO_KEY);
     let urlToSave = customShowreelUrl !== undefined ? customShowreelUrl : showreelVideoUrlRef.current;
@@ -172,6 +261,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
 
     const projectsToSave = customProjects !== undefined ? customProjects : projectsRef.current;
+    const heroSlidesToSave = customHeroSlides !== undefined ? customHeroSlides : heroSlidesRef.current;
 
     setIsSyncing(true);
     let success = false;
@@ -185,6 +275,7 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         body: JSON.stringify({
           showreelVideoUrl: urlToSave,
           showreelThumbnail: thumbToSave,
+          heroSlides: heroSlidesToSave,
           projects: projectsToSave,
         }),
       });
@@ -243,6 +334,21 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       localStorage.setItem(SHOWREEL_THUMB_KEY, url);
     } catch (e) {
       console.warn(e);
+    }
+  };
+
+  const setHeroSlides = (slides: HeroSlideItem[]) => {
+    const normalized = normalizeHeroSlides(slides);
+    setHeroSlidesState(normalized);
+    try {
+      localStorage.setItem(HERO_SLIDES_KEY, JSON.stringify(normalized));
+    } catch (e) {
+      console.warn(e);
+    }
+    const primaryVisible = normalized.find((s) => !s.hidden && s.videoUrl) || normalized.find((s) => s.videoUrl);
+    if (primaryVisible) {
+      setShowreelVideoUrl(primaryVisible.videoUrl);
+      setShowreelThumbnail(primaryVisible.thumbnail);
     }
   };
 
@@ -318,14 +424,17 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const resetProjects = () => {
     setProjects(INITIAL_PROJECTS);
+    const defaultThumb =
+      'https://images.unsplash.com/photo-1550745165-9bc0b252726f?q=80&w=1400&auto=format&fit=crop';
     setShowreelVideoUrl('/assets/sample-reel.mp4');
-    setShowreelThumbnail(
-      'https://images.unsplash.com/photo-1550745165-9bc0b252726f?q=80&w=1400&auto=format&fit=crop'
-    );
+    setShowreelThumbnail(defaultThumb);
+    const defaultSlides = buildDefaultHeroSlides('/assets/sample-reel.mp4', defaultThumb, INITIAL_PROJECTS);
+    setHeroSlidesState(defaultSlides);
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(SHOWREEL_VIDEO_KEY);
       localStorage.removeItem(SHOWREEL_THUMB_KEY);
+      localStorage.removeItem(HERO_SLIDES_KEY);
     } catch (e) {
       console.warn(e);
     }
@@ -363,6 +472,8 @@ export const PortfolioProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setShowreelVideoUrl,
         showreelThumbnail,
         setShowreelThumbnail,
+        heroSlides,
+        setHeroSlides,
         exportProjectsJSON,
         importProjectsJSON,
         syncToServer,

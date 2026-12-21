@@ -3,81 +3,81 @@ import { CreativeProcessStep, WorkflowStage } from '../types';
 export const CREATIVE_PROCESS_STEPS: CreativeProcessStep[] = [
   {
     number: '01',
-    title: 'IDEATION',
-    subtitle: 'Concept & Aesthetic Research',
-    description: 'Understanding the brief, researching references and developing the creative concept.',
+    title: 'Discover',
+    subtitle: 'Goals, Audience & Direction',
+    description: 'We understand your goals, audience, requirements and creative direction.',
     details: [
-      'Deconstructing brand essence, target emotions, and core visual metaphors',
-      'Curating cinematic references, moodboards, and light/material studies',
-      'Authoring narrative treatments and scene-by-scene script breakdowns'
-    ]
+      'Reviewing brand positioning, target audience, and platform objectives',
+      'Curating visual references, pacing benchmarks, and creative moodboards',
+      'Aligning on deliverables, format specs, and campaign timeline',
+    ],
   },
   {
     number: '02',
-    title: 'CREATIVE DIRECTION',
-    subtitle: 'Visual Language & Architecture',
-    description: 'Building the visual language, storyboard, shot design and cinematic direction.',
+    title: 'Plan',
+    subtitle: 'Concept & Production Strategy',
+    description: 'We develop the concept, editing approach and production strategy.',
     details: [
-      'Establishing framing ratios, color palette logic, and camera focal lengths',
-      'Architecting visual storyboards and camera choreography guides',
-      'Defining lighting aesthetics from soft volumetric fog to dramatic anamorphic flares'
-    ]
+      'Structuring narrative hooks, storytelling beats, and visual scripts',
+      'Defining editing rhythm, motion graphics language, and sound direction',
+      'Preparing AI filmmaking storyboards and asset pipelines where needed',
+    ],
   },
   {
     number: '03',
-    title: 'AI PRODUCTION',
-    subtitle: 'Neural Synthesis & Video Generation',
-    description: 'Generating and refining visuals, characters, environments and motion using modern AI production tools.',
+    title: 'Create',
+    subtitle: 'Editing & AI Production',
+    description: 'Our creative production process brings your vision to life.',
     details: [
-      'Orchestrating state-of-the-art generative video models (Kling AI, Google Flow, Seedance, Higgsfield)',
-      'Fine-tuning prompt syntax, seed variations, and physics simulations',
-      'Synthesizing photorealistic textures, micro-fluids, and dynamic motion sequences'
-    ]
+      'Precision short-form or long-form editing, colour grading, and motion design',
+      'AI commercial generation, visual direction, and product film synthesis',
+      'Custom sound design, subtitles, and retention-focused visual finishing',
+    ],
   },
   {
     number: '04',
-    title: 'POST-PRODUCTION',
-    subtitle: 'Editing, Sound & Final Delivery',
-    description: 'Editing, sound design, color grading and final delivery.',
+    title: 'Deliver',
+    subtitle: 'Refine, Review & Publish',
+    description: 'We refine, review and deliver the final content ready for publishing.',
     details: [
-      'Precision pacing and editorial cutdowns inside Adobe Premiere Pro',
-      'Custom foley effects, cinematic atmos, and sonic scoring (ElevenLabs & Suno AI)',
-      'Cinema color grading and multi-platform 4K UHD masters (16:9, 9:16, 1:1)'
-    ]
-  }
+      'Collaborative review rounds and frame-accurate refinements',
+      'Platform-ready exports across 9:16 vertical and 16:9 widescreen formats',
+      'Clean final masters ready to publish and scale across channels',
+    ],
+  },
 ];
 
 export const WORKFLOW_STAGES: WorkflowStage[] = [
   {
-    id: 'ideation',
-    title: '01 // Ideation',
-    subtitle: 'Concept & Aesthetic Research',
-    description: 'Understanding the brief, researching references and developing the creative concept.',
-    deliverables: ['Moodboards', 'Narrative Treatments', 'Reference Benchmarks'],
-    contribution: 'Locks in creative direction and artistic intent.'
+    id: 'discover',
+    title: 'Discover',
+    subtitle: 'Goals & Direction',
+    description: 'We understand your goals, audience, requirements and creative direction.',
+    deliverables: ['Creative Brief', 'Audience Alignment', 'Reference Moodboard'],
+    contribution: 'Locks in creative direction and campaign clarity from day one.',
   },
   {
-    id: 'direction',
-    title: '02 // Creative Direction',
-    subtitle: 'Visual Language & Storyboard',
-    description: 'Building the visual language, storyboard, shot design and cinematic direction.',
-    deliverables: ['Frame Storyboard', 'Camera Trajectory Maps', 'Lighting Palette'],
-    contribution: 'Maps out visual architecture before generative rendering.'
+    id: 'plan',
+    title: 'Plan',
+    subtitle: 'Concept & Strategy',
+    description: 'We develop the concept, editing approach and production strategy.',
+    deliverables: ['Story Structure', 'Editing Treatment', 'Production Roadmap'],
+    contribution: 'Ensures every frame serves engagement and brand positioning.',
   },
   {
-    id: 'ai-production',
-    title: '03 // AI Production',
-    subtitle: 'Generative Synthesis',
-    description: 'Generating and refining visuals, characters, environments and motion using modern AI production tools.',
-    deliverables: ['Generative Video Passes', 'Fluid Simulations', 'Coherent Shots'],
-    contribution: 'Delivers impossible camera moves and high-concept imagery.'
+    id: 'create',
+    title: 'Create',
+    subtitle: 'Production & Post',
+    description: 'Our creative production process brings your vision to life.',
+    deliverables: ['Edited Cuts / AI Scenes', 'Sound Design & Mix', 'Colour Grading'],
+    contribution: 'Combines storytelling rhythm, visual polish, and AI innovation.',
   },
   {
-    id: 'post-production',
-    title: '04 // Post-Production',
-    subtitle: 'Editing, Sound & Color',
-    description: 'Editing, sound design, color grading and final delivery.',
-    deliverables: ['Master 4K Video Files', 'Audio Stem Mix', 'Multi-Ratio Exports'],
-    contribution: 'Transforms raw generative fragments into polished cinema.'
-  }
+    id: 'deliver',
+    title: 'Deliver',
+    subtitle: 'Review & Final Cut',
+    description: 'We refine, review and deliver the final content ready for publishing.',
+    deliverables: ['Final 4K Masters', '9:16 & 16:9 Exports', 'Publish-Ready Assets'],
+    contribution: 'Delivers polished content ready to perform on every platform.',
+  },
 ];

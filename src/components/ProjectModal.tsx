@@ -3,6 +3,7 @@ import { X, ArrowLeft, ArrowUpRight, UserCheck, Monitor, Smartphone } from 'luci
 import { ProjectItem } from '../types';
 import { useTheme } from '../context/ThemeContext';
 import { UniversalVideoPlayer } from './UniversalVideoPlayer';
+import { normalizeProjectCategory } from '../utils/categoryUtils';
 
 interface ProjectModalProps {
   project: ProjectItem | null;
@@ -38,6 +39,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const currentVideoUrl = project.fullVideoUrl || project.videoPreviewUrl;
   const isVertical = project.format === '9:16' || project.aspectRatio === '9:16' || project.aspectRatio === 'portrait';
   const formatLabel = isVertical ? '9:16 Vertical Reel' : '16:9 Widescreen Cinema';
+  const displayCategory = normalizeProjectCategory(project.category);
 
   return (
     <div
@@ -102,7 +104,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               </span>
             )}
             <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#5E5A53] dark:text-neutral-400">
-              {project.category} • {project.year || '2026'}
+              {displayCategory} • {project.year || '2026'}
             </span>
           </div>
 
@@ -158,7 +160,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           {/* Title & Short Description */}
           <div>
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#FF0054] font-bold mb-1">
-              <span>{project.category}</span>
+              <span>{displayCategory}</span>
               <span>//</span>
               <span>{formatLabel}</span>
               <span>//</span>
@@ -257,7 +259,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             <button
               onClick={() => {
                 onClose();
-                onStartSimilarProject(project.title);
+                onStartSimilarProject(displayCategory);
               }}
               type="button"
               className={`w-full sm:w-auto px-6 py-3 rounded-full text-xs font-heading font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all ${
@@ -266,7 +268,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                   : 'bg-[#FF0054] text-white hover:bg-[#e0004a] shadow-lg shadow-[#FF0054]/30'
               }`}
             >
-              <span>Contact for ADs</span>
+              <span>Book Similar Project</span>
               <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
           </div>

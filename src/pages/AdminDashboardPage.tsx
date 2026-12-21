@@ -1,8 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { usePortfolio } from '../context/PortfolioContext';
 import { useTheme } from '../context/ThemeContext';
 import { parseVideoUrl, getEffectiveThumbnail } from '../utils/videoUtils';
-import { VideoFormat, ProjectCategory, ProjectItem } from '../types';
+import { PORTFOLIO_SECTIONS, normalizeProjectCategory } from '../utils/categoryUtils';
+import { VideoFormat, ProjectCategory, ProjectItem, HeroSlideItem, ServiceCategory } from '../types';
+import { ProjectEnquiry } from '../types/booking';
+import { EnquiriesManager } from '../components/admin/EnquiriesManager';
+import {
+  fetchEnquiries,
+  getStoredAdminToken,
+  setStoredAdminToken,
+  PhoneAlertConfig,
+  fetchPhoneAlertConfig,
+  savePhoneAlertConfig,
+  sendTestPhoneAlert,
+} from '../services/bookingService';
+import {
+  playEnquiryAlertSound,
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+  triggerBrowserNotification,
+  registerAlertServiceWorker,
+} from '../utils/notificationAlert';
 import {
   Video,
   Play,
@@ -39,6 +58,13 @@ import {
   Code,
   Terminal,
   CheckCircle2,
+  ClipboardList,
+  Bell,
+  BellRing,
+  Volume2,
+  VolumeX,
+  X,
+  ArrowUpRight,
 } from 'lucide-react';
 
 interface AdminDashboardPageProps {
@@ -47,6 +73,9 @@ interface AdminDashboardPageProps {
 }
 
 const CATEGORIES: ProjectCategory[] = [
+  'Short-Form Editing',
+  'Long-Form Editing',
+  'AI Ad Production',
   'AI Commercials & Advertisements',
   'Product Films',
   'Cinematic Brand Films',
@@ -73,56 +102,78 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     setShowreelVideoUrl,
     showreelThumbnail,
     setShowreelThumbnail,
+    heroSlides,
+    setHeroSlides,
     exportProjectsJSON,
     syncToServer,
     isSyncing,
     lastSyncedAt,
   } = usePortfolio();
 
-  const [activeTab, setActiveTab] = useState<'all' | 'showreel' | 'vertical' | 'widescreen' | 'add' | 'export'>('all');
+  const [adminSection, setAdminSection] = useState<'enquiries' | 'videos'>('enquiries');
+  const [adminToken, setAdminToken] = useState<string>(() => getStoredAdminToken());
+  const [activeTab, setActiveTab] = useState<
+    'all' | 'short-form' | 'long-form' | 'ai-ads' | 'showreel' | 'add' | 'export'
+  >('all');
+  const [formatFilter, setFormatFilter] = useState<'all' | '9:16' | '16:9'>('all');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Showreel edit state
-  const [tempShowreelUrl, setTempShowreelUrl] = useState(showreelVideoUrl);
-  const [tempShowreelThumb, setTempShowreelThumb] = useState(showreelThumbnail);
+  // Hero 2-video slider edit state
+  const ensureTwoSlides = (slides: HeroSlideItem[]): HeroSlideItem[] => {
+    const first: HeroSlideItem = slides[0] || {
+      id: 'hero-slide-1',
+      kicker: 'WATCH STUDIO REEL',
+      title: 'Editing • Storytelling • AI Ads',
+      videoUrl: showreelVideoUrl || '/assets/sample-reel.mp4',
+      thumbnail: showreelThumbnail,
+      format: '16:9',
+    };
+    const second: HeroSlideItem = slides[1] || {
+      id: 'hero-slide-2',
+      kicker: 'FEATURED WORK',
+      title: projects[0]?.title || 'Featured Production',
+      videoUrl: projects[0]?.fullVideoUrl || projects[0]?.videoPreviewUrl || '',
+      thumbnail: projects[0]?.thumbnail || '',
+      format: projects[0]?.format === '9:16' ? '9:16' : '16:9',
+    };
+    return [first, second];
+  };
+
+  const [tempHeroSlides, setTempHeroSlides] = useState<HeroSlideItem[]>(() =>
+    ensureTwoSlides(heroSlides)
+  );
 
   useEffect(() => {
-    if (showreelVideoUrl && showreelVideoUrl !== '/assets/sample-reel.mp4') {
-      setTempShowreelUrl(showreelVideoUrl);
-    }
-  }, [showreelVideoUrl]);
-
-  useEffect(() => {
-    if (showreelThumbnail && !showreelThumbnail.includes('sample-reel')) {
-      setTempShowreelThumb(showreelThumbnail);
-    }
-  }, [showreelThumbnail]);
+    setTempHeroSlides(ensureTwoSlides(heroSlides));
+  }, [heroSlides]);
 
   // New Video Form state
   const [newTitle, setNewTitle] = useState('');
   const [newFormat, setNewFormat] = useState<VideoFormat>('9:16');
-  const [newCategory, setNewCategory] = useState<ProjectCategory>('AI Commercials & Advertisements');
+  const [newCategory, setNewCategory] = useState<ProjectCategory>('AI Ad Production');
   const [newVideoUrl, setNewVideoUrl] = useState('');
   const [newThumbnail, setNewThumbnail] = useState('');
   const [newDescription, setNewDescription] = useState('');
 
-  // Per-project editing video URLs, Titles, and Thumbnails
+  // Per-project editing video URLs, Titles, Thumbnails, Categories (Section), and Formats
   const [editingUrls, setEditingUrls] = useState<Record<string, string>>({});
   const [editingTitles, setEditingTitles] = useState<Record<string, string>>({});
   const [editingThumbs, setEditingThumbs] = useState<Record<string, string>>({});
+  const [editingCategories, setEditingCategories] = useState<Record<string, ServiceCategory>>({});
+  const [editingFormats, setEditingFormats] = useState<Record<string, VideoFormat>>({});
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedTS, setCopiedTS] = useState(false);
   const [exportView, setExportView] = useState<'ts' | 'json'>('ts');
 
-  // Administrator Authentication State — strictly isolated to this device's browser session
+  // Administrator Authentication State — strictly verified by server-issued signed token
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     try {
       if (typeof window !== 'undefined') {
-        // Enforce strict device isolation: remove legacy permanent localStorage auth
         localStorage.removeItem('clipslab_admin_auth');
+        localStorage.removeItem('clipslab_admin_pwd');
       }
-      return sessionStorage.getItem('clipslab_admin_device_session') === 'true';
+      return Boolean(getStoredAdminToken());
     } catch {
       return false;
     }
@@ -139,6 +190,340 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [newUserId, setNewUserId] = useState('');
   const [newPassword, setNewPassword] = useState('');
 
+  // Verify existing session token against backend on mount
+  useEffect(() => {
+    const tok = getStoredAdminToken();
+    if (!tok) {
+      setIsAuthenticated(false);
+      return;
+    }
+    fetch('/api/auth.php', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${tok}`,
+        'X-Admin-Token': tok,
+      },
+    })
+      .then((res) => {
+        if (!res.ok) {
+          setStoredAdminToken('');
+          setAdminToken('');
+          sessionStorage.removeItem('clipslab_admin_device_session');
+          setIsAuthenticated(false);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // =========================================================================
+  // REAL-TIME ENQUIRY NOTIFICATIONS (SSE Stream + 5s Background Poll)
+  // =========================================================================
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('clipslab_admin_sound') !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const [desktopPermission, setDesktopPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getBrowserNotificationPermission()
+  );
+  const [liveStatus, setLiveStatus] = useState<'stream' | 'polling' | 'connecting'>('connecting');
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [liveAlertEnquiry, setLiveAlertEnquiry] = useState<ProjectEnquiry | null>(null);
+  const [enquiriesRefreshSignal, setEnquiriesRefreshSignal] = useState<number>(0);
+  const [focusEnquiryId, setFocusEnquiryId] = useState<string | null>(null);
+
+  // Phone Push Alert Settings State (ntfy / Telegram / Custom Webhook)
+  const [isPhoneAlertModalOpen, setIsPhoneAlertModalOpen] = useState(false);
+  const [isSavingPhoneAlerts, setIsSavingPhoneAlerts] = useState(false);
+  const [isTestingPhoneAlert, setIsTestingPhoneAlert] = useState(false);
+  const [copiedNtfyTopic, setCopiedNtfyTopic] = useState(false);
+  const [phoneAlertConfig, setPhoneAlertConfig] = useState<PhoneAlertConfig>({
+    enabled: false,
+    ntfyServer: 'https://ntfy.sh',
+    ntfyTopic: '',
+    telegramBotToken: '',
+    telegramChatId: '',
+    webhookUrl: '',
+  });
+
+  const seenEnquiryIdsRef = useRef<Set<string>>(new Set());
+  const baselineLoadedRef = useRef<boolean>(false);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    try {
+      localStorage.setItem('clipslab_admin_sound', soundEnabled ? 'on' : 'off');
+    } catch {}
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      document.title = 'ClipsLab Media | Video Editing & AI Ad Production Agency';
+      return;
+    }
+    if (unreadCount > 0) {
+      document.title = `(${unreadCount}) New Enquiry! • ClipsLab Admin`;
+    } else {
+      document.title = 'Owner Dashboard • ClipsLab Media';
+    }
+    return () => {
+      document.title = 'ClipsLab Media | Video Editing & AI Ad Production Agency';
+    };
+  }, [isAuthenticated, unreadCount]);
+
+  const handleIncomingEnquiry = useCallback((enquiry: ProjectEnquiry) => {
+    if (!enquiry || !enquiry.id) return;
+    if (seenEnquiryIdsRef.current.has(enquiry.id)) return;
+    seenEnquiryIdsRef.current.add(enquiry.id);
+
+    setUnreadCount((c) => c + 1);
+    setLiveAlertEnquiry(enquiry);
+    setEnquiriesRefreshSignal((n) => n + 1);
+
+    if (soundEnabledRef.current) {
+      playEnquiryAlertSound();
+    }
+
+    triggerBrowserNotification(
+      `New Enquiry: ${enquiry.full_name}`,
+      `${enquiry.service_type} • ${enquiry.budget} • ${enquiry.consultation_method}`,
+      `enquiry-${enquiry.id}`,
+      () => {
+        setAdminSection('enquiries');
+        setFocusEnquiryId(enquiry.id);
+        setUnreadCount(0);
+        setLiveAlertEnquiry(null);
+      },
+      enquiry.id
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated || !adminToken) return;
+    registerAlertServiceWorker();
+    fetchPhoneAlertConfig(adminToken).then((res) => {
+      if (res.success && res.config) {
+        setPhoneAlertConfig(res.config);
+      }
+    });
+  }, [isAuthenticated, adminToken]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !adminToken) {
+      seenEnquiryIdsRef.current.clear();
+      baselineLoadedRef.current = false;
+      setLiveStatus('connecting');
+      return;
+    }
+
+    let cancelled = false;
+    let eventSource: EventSource | null = null;
+    let pollTimer: number | null = null;
+
+    const syncSnapshot = async (isInitialSeed: boolean) => {
+      const res = await fetchEnquiries(adminToken, { archived: 'all' });
+      if (cancelled) return;
+      if (res.unauthorized) {
+        handleLogout();
+        return;
+      }
+      if (!res.success) return;
+
+      if (isInitialSeed || !baselineLoadedRef.current) {
+        res.enquiries.forEach((item) => seenEnquiryIdsRef.current.add(item.id));
+        baselineLoadedRef.current = true;
+        return;
+      }
+
+      const incoming = res.enquiries.filter((item) => !seenEnquiryIdsRef.current.has(item.id));
+      if (incoming.length > 0) {
+        incoming.reverse().forEach((item) => handleIncomingEnquiry(item));
+      }
+    };
+
+    syncSnapshot(true);
+
+    // Connect Server-Sent Events stream (instant 0ms push in Node preview/dev)
+    if (typeof EventSource !== 'undefined') {
+      try {
+        eventSource = new EventSource(
+          `/api/enquiries.php?stream=1&token=${encodeURIComponent(adminToken)}`
+        );
+        eventSource.addEventListener('connected', () => {
+          if (!cancelled) setLiveStatus('stream');
+        });
+        eventSource.addEventListener('new_enquiry', (ev) => {
+          try {
+            const parsed = JSON.parse((ev as MessageEvent).data);
+            if (parsed?.enquiry) {
+              baselineLoadedRef.current = true;
+              handleIncomingEnquiry(parsed.enquiry);
+            }
+          } catch {}
+        });
+        eventSource.onerror = () => {
+          if (!cancelled) setLiveStatus('polling');
+          eventSource?.close();
+        };
+      } catch {
+        setLiveStatus('polling');
+      }
+    } else {
+      setLiveStatus('polling');
+    }
+
+    // Always keep 5-second background sync active (works on Apache/PHP too)
+    pollTimer = window.setInterval(() => {
+      syncSnapshot(false);
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      eventSource?.close();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+    };
+  }, [isAuthenticated, adminToken, handleIncomingEnquiry]);
+
+  const isPhonePushConfigured = Boolean(
+    phoneAlertConfig.enabled &&
+      (phoneAlertConfig.ntfyTopic.trim() ||
+        (phoneAlertConfig.telegramBotToken.trim() && phoneAlertConfig.telegramChatId.trim()) ||
+        phoneAlertConfig.webhookUrl.trim())
+  );
+
+  const handleEnableDesktopAlerts = async () => {
+    const perm = await requestBrowserNotificationPermission();
+    setDesktopPermission(perm);
+    if (perm === 'granted') {
+      if (soundEnabled) playEnquiryAlertSound();
+      triggerBrowserNotification(
+        'ClipsLab Live Alerts Active',
+        'Phone & desktop alerts are active for new project enquiries.',
+        'clipslab-test-enable'
+      );
+      showToast('🔔 Phone & desktop browser alerts enabled!');
+    } else if (perm === 'denied') {
+      showToast('⚠️ Notifications are blocked in browser settings. Allow them for this site or use Phone Push Alerts.');
+    }
+  };
+
+  const handleGenerateNtfyTopic = () => {
+    const randomPart = Math.random().toString(36).slice(2, 8);
+    setPhoneAlertConfig((prev) => ({
+      ...prev,
+      enabled: true,
+      ntfyServer: prev.ntfyServer || 'https://ntfy.sh',
+      ntfyTopic: `clipslab-alerts-${randomPart}`,
+    }));
+  };
+
+  const handleSavePhoneAlerts = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    setIsSavingPhoneAlerts(true);
+    const res = await savePhoneAlertConfig(adminToken, phoneAlertConfig);
+    setIsSavingPhoneAlerts(false);
+    if (res.success && res.config) {
+      setPhoneAlertConfig(res.config);
+      setIsPhoneAlertModalOpen(false);
+      showToast(
+        res.config.enabled
+          ? '📱 Phone alerts saved & active! You will get notified on your phone for every new enquiry.'
+          : '📱 Phone alert settings saved (paused).'
+      );
+    } else {
+      showToast(`⚠️ ${res.error || 'Could not save phone alert settings.'}`);
+    }
+  };
+
+  const handleTriggerPhoneTestPush = async (openToastOnEmpty = true) => {
+    if (!adminToken) return;
+    const hasChannel = Boolean(
+      phoneAlertConfig.ntfyTopic.trim() ||
+        (phoneAlertConfig.telegramBotToken.trim() && phoneAlertConfig.telegramChatId.trim()) ||
+        phoneAlertConfig.webhookUrl.trim()
+    );
+    if (!hasChannel) {
+      if (openToastOnEmpty) {
+        showToast('⚠️ Add an ntfy topic, Telegram Bot, or Webhook URL first.');
+      }
+      return;
+    }
+
+    setIsTestingPhoneAlert(true);
+    const res = await sendTestPhoneAlert(adminToken, {
+      ...phoneAlertConfig,
+      enabled: true,
+    });
+    setIsTestingPhoneAlert(false);
+
+    if (res.success && res.config) {
+      setPhoneAlertConfig(res.config);
+      const r = res.results;
+      if (r?.ntfySent || r?.telegramSent || r?.webhookSent) {
+        const sentVia = [
+          r.ntfySent ? 'ntfy' : '',
+          r.telegramSent ? 'Telegram' : '',
+          r.webhookSent ? 'Webhook' : '',
+        ]
+          .filter(Boolean)
+          .join(' & ');
+        showToast(`📱 Phone push test sent via ${sentVia}! Check your phone.`);
+      } else {
+        showToast('⚠️ Could not reach push provider. Double-check your ntfy topic / Telegram credentials.');
+      }
+    } else {
+      showToast(`⚠️ ${res.error || 'Failed to send test phone alert.'}`);
+    }
+  };
+
+  const handleTestLiveNotification = () => {
+    if (soundEnabled) {
+      playEnquiryAlertSound();
+    }
+    const sample: ProjectEnquiry = {
+      id: `TEST-${Date.now().toString().slice(-4)}`,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      full_name: 'Test Notification Preview',
+      email: 'client@example.com',
+      phone: '+91 9876543210',
+      company_name: 'Demo Brand',
+      website: '',
+      client_type: 'D2C Brand',
+      service_type: 'AI Ad Production',
+      project_requirements: {},
+      budget: '₹25,000 - ₹50,000',
+      deadline: 'Within 1 Week',
+      project_description: 'Simulated real-time notification preview.',
+      reference_links: '',
+      consultation_method: 'Google Meet',
+      preferred_date: '',
+      preferred_time: '',
+      privacy_accepted: true,
+      status: 'New Enquiry',
+      consultation_notes: '',
+      proposed_pricing: '',
+      estimated_delivery_date: '',
+      consultation_completed: false,
+      archived: false,
+    };
+    setLiveAlertEnquiry(sample);
+    if (desktopPermission === 'granted') {
+      triggerBrowserNotification(
+        `New Enquiry: ${sample.full_name}`,
+        `${sample.service_type} • ${sample.budget}`,
+        sample.id
+      );
+    }
+    if (isPhonePushConfigured) {
+      handleTriggerPhoneTestPush(false);
+    }
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
@@ -147,9 +532,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     const inputPwd = loginPassword.trim();
 
     setIsLoggingIn(true);
-    let authenticated = false;
-
-    // 1. Try verifying credentials directly against server backend
     try {
       const res = await fetch('/api/auth.php', {
         method: 'POST',
@@ -161,76 +543,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         }),
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.status === 'success') {
-          authenticated = true;
-          if (data.userId) {
-            localStorage.setItem('clipslab_admin_uid', data.userId);
-          }
-          localStorage.setItem('clipslab_admin_pwd', inputPwd);
-        }
+      const data = await res.json().catch(() => null);
+
+      if (!res.ok || !data || data.status !== 'success' || !data.token) {
+        setIsLoggingIn(false);
+        setLoginError(data?.message || 'Invalid User ID or Password. Please try again.');
+        return;
       }
-      // Note: If res.status === 401, server config might be out of sync
-      // (e.g. overwritten during a git deploy). We proceed to check localStorage fallback!
+
+      setStoredAdminToken(data.token);
+      setAdminToken(data.token);
+      if (data.userId) {
+        localStorage.setItem('clipslab_admin_uid', data.userId);
+      }
+      sessionStorage.setItem('clipslab_admin_device_session', 'true');
+      localStorage.removeItem('clipslab_admin_auth');
+      localStorage.removeItem('clipslab_admin_pwd');
+      setIsLoggingIn(false);
+      setIsAuthenticated(true);
+      setLoginPassword('');
+      setToastMessage('🔓 Owner access unlocked. Welcome to ClipsLab Admin.');
+      setTimeout(() => setToastMessage(null), 3500);
     } catch {
-      // Backend unreachable (e.g. offline or local Vite dev without PHP)
+      setIsLoggingIn(false);
+      setLoginError('Authentication service unreachable. Ensure the backend server is running.');
     }
-
-    // 2. Fallback to localStorage and master default credentials
-    if (!authenticated) {
-      const validIds = ['admin', 'harsh', 'clipslab', 'harshit@5500'];
-      const customUid = localStorage.getItem('clipslab_admin_uid');
-      if (customUid) {
-        validIds.push(customUid.toLowerCase());
-      }
-
-      const savedPassword = localStorage.getItem('clipslab_admin_pwd') || 'Harshit@#PUKU8924';
-
-      // Check if matches either custom saved credentials OR master default credentials
-      const matchesCustom = validIds.includes(inputId) && inputPwd === savedPassword;
-      const matchesMasterDefault =
-        ['admin', 'harsh', 'clipslab', 'harshit@5500'].includes(inputId) &&
-        (inputPwd === 'Harshit@#PUKU8924' || inputPwd === 'clipslab2026');
-
-      if (matchesCustom || matchesMasterDefault) {
-        authenticated = true;
-
-        // Auto-heal: If authenticated via custom credentials, sync them to backend server in background
-        if (matchesCustom) {
-          fetch('/api/auth.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'update',
-              newUserId: inputId,
-              newPassword: inputPwd,
-            }),
-          }).catch(() => {});
-        }
-      }
-    }
-
-    setIsLoggingIn(false);
-
-    if (!authenticated) {
-      setLoginError('Invalid User ID or Password. Please try again.');
-      return;
-    }
-
-    // Save authenticated state strictly into sessionStorage (isolated to this device/tab)
-    sessionStorage.setItem('clipslab_admin_device_session', 'true');
-    // Clean any persistent localStorage auth
-    localStorage.removeItem('clipslab_admin_auth');
-    setIsAuthenticated(true);
-    setToastMessage('🔓 Administrator access unlocked on this device. Welcome, Harsh!');
-    setTimeout(() => setToastMessage(null), 3500);
   };
 
   const handleLogout = () => {
+    setStoredAdminToken('');
+    setAdminToken('');
     sessionStorage.removeItem('clipslab_admin_device_session');
     sessionStorage.removeItem('clipslab_admin_auth');
     localStorage.removeItem('clipslab_admin_auth');
+    localStorage.removeItem('clipslab_admin_pwd');
     setIsAuthenticated(false);
     onExit();
   };
@@ -240,14 +586,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     const cleanPwd = newPassword.trim();
     const cleanUid = (newUserId.trim() || 'harshit@5500').toLowerCase();
 
-    if (!cleanPwd) {
-      showToast('⚠️ Password cannot be empty.');
+    if (cleanPwd.length < 6) {
+      showToast('⚠️ Password must be at least 6 characters.');
       return;
     }
 
-    // Confirmation pop-up: confirm replacing default administrator credentials
     const isConfirmed = window.confirm(
-      `⚠️ CONFIRM DEFAULT PASSWORD REPLACEMENT:\n\nAre you sure you want to permanently replace the administrator credentials in the codebase?\n\n• New User ID: ${cleanUid}\n• New Password: ${cleanPwd}\n\nThis will update your master credentials across all devices.`
+      `⚠️ CONFIRM CREDENTIAL UPDATE:\n\nAre you sure you want to update administrator credentials?\n\n• New User ID: ${cleanUid}`
     );
 
     if (!isConfirmed) {
@@ -257,11 +602,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     setIsSavingCreds(true);
     showToast('💾 Saving credentials to backend server...');
 
-    let savedOnServer = false;
     try {
       const res = await fetch('/api/auth.php', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+          'X-Admin-Token': adminToken,
+        },
         body: JSON.stringify({
           action: 'update',
           newUserId: cleanUid,
@@ -269,28 +617,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         }),
       });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.status === 'success') {
-          savedOnServer = true;
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && data.status === 'success') {
+        if (data.token) {
+          setStoredAdminToken(data.token);
+          setAdminToken(data.token);
         }
+        localStorage.setItem('clipslab_admin_uid', cleanUid);
+        setNewUserId(cleanUid);
+        setNewPassword('');
+        setIsSavingCreds(false);
+        setIsCredsModalOpen(false);
+        showToast('🚀 Administrator credentials updated on backend server!');
+        return;
       }
-    } catch (err) {
-      console.warn('Backend credentials save failed (fallback to local):', err);
-    }
 
-    // Always keep local storage updated
-    localStorage.setItem('clipslab_admin_uid', cleanUid);
-    localStorage.setItem('clipslab_admin_pwd', cleanPwd);
-    setNewUserId(cleanUid);
-    setNewPassword(cleanPwd);
-    setIsSavingCreds(false);
-    setIsCredsModalOpen(false);
-
-    if (savedOnServer) {
-      showToast('🚀 Administrator credentials saved permanently on backend server!');
-    } else {
-      showToast('✅ Administrator credentials updated locally.');
+      setIsSavingCreds(false);
+      showToast(`⚠️ ${data?.message || 'Could not save credentials on server.'}`);
+    } catch {
+      setIsSavingCreds(false);
+      showToast('⚠️ Backend server unreachable.');
     }
   };
 
@@ -343,6 +689,30 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   const handleThumbChange = (id: string, val: string) => {
     setEditingThumbs((prev) => ({ ...prev, [id]: val }));
+  };
+
+  const getProjectSection = (proj: ProjectItem): ServiceCategory => {
+    if (editingCategories[proj.id] !== undefined) {
+      return editingCategories[proj.id];
+    }
+    return normalizeProjectCategory(proj.category);
+  };
+
+  const handleSectionChange = (id: string, val: ServiceCategory) => {
+    setEditingCategories((prev) => ({ ...prev, [id]: val }));
+  };
+
+  const getProjectFormat = (proj: ProjectItem): VideoFormat => {
+    if (editingFormats[proj.id] !== undefined) {
+      return editingFormats[proj.id];
+    }
+    return proj.format === '9:16' || proj.aspectRatio === '9:16' || proj.aspectRatio === 'portrait'
+      ? '9:16'
+      : '16:9';
+  };
+
+  const handleFormatChange = (id: string, val: VideoFormat) => {
+    setEditingFormats((prev) => ({ ...prev, [id]: val }));
   };
 
   // Client-side image upload helper with Canvas optimization to prevent quota issues
@@ -401,6 +771,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     const url = (editingUrls[proj.id] !== undefined ? editingUrls[proj.id] : proj.fullVideoUrl || proj.videoPreviewUrl || '').trim();
     const title = (editingTitles[proj.id] !== undefined ? editingTitles[proj.id] : proj.title || '').trim();
     let thumb = (editingThumbs[proj.id] !== undefined ? editingThumbs[proj.id] : proj.thumbnail || '').trim();
+    const section = getProjectSection(proj);
+    const format = getProjectFormat(proj);
 
     if (!title) {
       showToast('⚠️ Video title / name cannot be empty');
@@ -417,6 +789,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
     const updatedFields: Partial<ProjectItem> = {
       title,
+      category: section,
+      format,
+      aspectRatio: format,
+      accentColor: format === '9:16' ? '#FF0054' : '#AAFF00',
       fullVideoUrl: url,
       videoPreviewUrl: url,
       thumbnail: thumb,
@@ -449,27 +825,94 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // Backward compatibility alias
   const handleSaveProjectVideoUrl = handleSaveProject;
 
-  const handleSaveShowreel = async (e: React.FormEvent) => {
+  const updateTempHeroSlide = (index: number, patch: Partial<HeroSlideItem>) => {
+    setTempHeroSlides((prev) =>
+      prev.map((slide, idx) => (idx === index ? { ...slide, ...patch } : slide))
+    );
+  };
+
+  const cleanHeroSlidesForSave = (slidesToClean: HeroSlideItem[]): HeroSlideItem[] => {
+    return slidesToClean.map((slide, idx) => {
+      const videoUrl = slide.videoUrl.trim();
+      const thumb = getEffectiveThumbnail(videoUrl, slide.thumbnail.trim() || undefined);
+      return {
+        ...slide,
+        id: slide.id || `hero-slide-${idx + 1}`,
+        kicker: slide.kicker.trim() || (idx === 0 ? 'WATCH STUDIO REEL' : 'FEATURED WORK'),
+        title: slide.title.trim() || (idx === 0 ? 'Studio Showreel' : 'Featured Work'),
+        videoUrl,
+        thumbnail: thumb,
+        hidden: Boolean(slide.hidden),
+      };
+    });
+  };
+
+  const handleToggleHeroSlideHidden = async (index: number) => {
+    const nextRaw = tempHeroSlides.map((slide, idx) =>
+      idx === index ? { ...slide, hidden: !slide.hidden } : slide
+    );
+    const cleaned = cleanHeroSlidesForSave(nextRaw);
+    const toggledSlide = cleaned[index];
+
+    setTempHeroSlides(cleaned);
+    setHeroSlides(cleaned);
+
+    const primaryVisible = cleaned.find((s) => !s.hidden && s.videoUrl) || cleaned[0];
+    if (primaryVisible?.videoUrl) {
+      setShowreelVideoUrl(primaryVisible.videoUrl);
+      setShowreelThumbnail(primaryVisible.thumbnail);
+    }
+
+    const actionWord = toggledSlide.hidden ? 'hidden on homepage' : 'visible on homepage';
+    showToast(`💾 Hero Card 0${index + 1} is now ${actionWord}. Syncing...`);
+    const ok = await syncToServer(
+      primaryVisible?.videoUrl || showreelVideoUrl,
+      primaryVisible?.thumbnail || showreelThumbnail,
+      projects,
+      cleaned
+    );
+    if (ok) {
+      showToast(
+        toggledSlide.hidden
+          ? `🙈 Hero Card 0${index + 1} hidden live on homepage`
+          : `👁️ Hero Card 0${index + 1} is live on homepage`
+      );
+    } else {
+      showToast(
+        toggledSlide.hidden
+          ? `🙈 Hero Card 0${index + 1} hidden locally`
+          : `👁️ Hero Card 0${index + 1} visible locally`
+      );
+    }
+  };
+
+  const handleSaveHeroSlides = async (e: React.FormEvent) => {
     e.preventDefault();
-    const url = tempShowreelUrl.trim();
-    if (!url) {
-      showToast('⚠️ Please enter a valid video URL for the Showreel');
+    const cleaned = cleanHeroSlidesForSave(tempHeroSlides);
+
+    if (!cleaned[0]?.videoUrl && !cleaned[0]?.hidden) {
+      showToast('⚠️ Please enter a valid video URL for Hero Slide 01 (or hide it)');
       return;
     }
 
-    setShowreelVideoUrl(url);
+    setHeroSlides(cleaned);
+    const primaryVisible = cleaned.find((s) => !s.hidden && s.videoUrl) || cleaned[0];
+    if (primaryVisible?.videoUrl) {
+      setShowreelVideoUrl(primaryVisible.videoUrl);
+      setShowreelThumbnail(primaryVisible.thumbnail);
+    }
 
-    let thumb = tempShowreelThumb.trim();
-    thumb = getEffectiveThumbnail(url, thumb);
-    setShowreelThumbnail(thumb);
-    setTempShowreelThumb(thumb);
-
-    showToast('💾 Saving live to website...');
-    const ok = await syncToServer(url, thumb, projects);
+    showToast('💾 Saving Hero video slider live to website...');
+    const ok = await syncToServer(
+      primaryVisible?.videoUrl || showreelVideoUrl,
+      primaryVisible?.thumbnail || showreelThumbnail,
+      projects,
+      cleaned
+    );
     if (ok) {
-      showToast('🚀 Showreel video updated live on website for all visitors!');
+      showToast('🚀 Hero 2-video slider updated live on website!');
     } else {
-      showToast('✅ Featured Showreel video & thumbnail updated successfully!');
+      showToast('✅ Hero video slider saved locally!');
     }
   };
 
@@ -511,11 +954,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     syncToServer(showreelVideoUrl, showreelThumbnail, nextList);
 
     showToast(`🎉 Added new ${newFormat} video: "${newTitle}"!`);
+    const addedSection = normalizeProjectCategory(newCategory);
     setNewTitle('');
     setNewVideoUrl('');
     setNewThumbnail('');
     setNewDescription('');
-    setActiveTab(newFormat === '9:16' ? 'vertical' : 'widescreen');
+    setFormatFilter('all');
+    setActiveTab(
+      addedSection === 'Short-Form Editing'
+        ? 'short-form'
+        : addedSection === 'Long-Form Editing'
+        ? 'long-form'
+        : 'ai-ads'
+    );
   };
 
   const generateProjectsTS = (): string => {
@@ -563,6 +1014,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     showToast(`🚀 Removed "${currentTitle}" and updated website live!`);
   };
 
+  const shortFormProjects = projects.filter(
+    (p) => normalizeProjectCategory(p.category) === 'Short-Form Editing'
+  );
+  const longFormProjects = projects.filter(
+    (p) => normalizeProjectCategory(p.category) === 'Long-Form Editing'
+  );
+  const aiAdProjects = projects.filter(
+    (p) => normalizeProjectCategory(p.category) === 'AI Ad Production'
+  );
   const verticalProjects = projects.filter(
     (p) => (p.format || (p.aspectRatio === '9:16' || p.aspectRatio === 'portrait' ? '9:16' : '16:9')) === '9:16'
   );
@@ -570,12 +1030,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     (p) => (p.format || (p.aspectRatio === '9:16' || p.aspectRatio === 'portrait' ? '9:16' : '16:9')) === '16:9'
   );
 
-  const displayedProjects =
-    activeTab === 'vertical'
-      ? verticalProjects
-      : activeTab === 'widescreen'
-      ? widescreenProjects
+  const tabProjects =
+    activeTab === 'short-form'
+      ? shortFormProjects
+      : activeTab === 'long-form'
+      ? longFormProjects
+      : activeTab === 'ai-ads'
+      ? aiAdProjects
       : projects;
+
+  const displayedProjects =
+    formatFilter === 'all'
+      ? tabProjects
+      : tabProjects.filter(
+          (p) =>
+            (p.format || (p.aspectRatio === '9:16' || p.aspectRatio === 'portrait' ? '9:16' : '16:9')) ===
+            formatFilter
+        );
+
+  const openAddForSection = (sectionId: ServiceCategory, format: VideoFormat) => {
+    setNewCategory(sectionId);
+    setNewFormat(format);
+    setActiveTab('add');
+  };
 
   const handleMoveProject = async (projId: string, direction: 'up' | 'down') => {
     const currentIdx = displayedProjects.findIndex((p) => p.id === projId);
@@ -744,6 +1221,64 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         </div>
       )}
 
+      {/* Real-Time New Enquiry Alert Popup */}
+      {liveAlertEnquiry && (
+        <div className="fixed bottom-6 right-6 z-50 w-[92vw] max-w-md p-5 rounded-3xl shadow-2xl bg-[#121212] text-white border-2 border-[#FF0054]">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-full bg-[#FF0054] text-white flex items-center justify-center flex-shrink-0 animate-pulse">
+                <BellRing className="w-4 h-4" />
+              </span>
+              <div>
+                <span className="text-[10px] font-mono uppercase tracking-widest text-[#AAFF00] font-bold block">
+                  LIVE ENQUIRY RECEIVED • {liveAlertEnquiry.id}
+                </span>
+                <h4 className="font-heading font-extrabold text-base uppercase tracking-tight">
+                  {liveAlertEnquiry.full_name}
+                </h4>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLiveAlertEnquiry(null)}
+              className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white cursor-pointer"
+              aria-label="Dismiss notification"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <p className="mt-2.5 text-xs font-mono text-neutral-300">
+            {liveAlertEnquiry.service_type} • {liveAlertEnquiry.budget} • {liveAlertEnquiry.consultation_method}
+          </p>
+
+          <div className="mt-4 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAdminSection('enquiries');
+                if (!liveAlertEnquiry.id.startsWith('TEST-')) {
+                  setFocusEnquiryId(liveAlertEnquiry.id);
+                }
+                setUnreadCount(0);
+                setLiveAlertEnquiry(null);
+              }}
+              className="px-4 py-2 rounded-full text-xs font-heading font-bold uppercase tracking-wider bg-[#FF0054] text-white hover:bg-[#e0004a] inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <span>Watch Enquiry Now</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveAlertEnquiry(null)}
+              className="px-4 py-2 rounded-full text-xs font-mono uppercase border border-white/15 text-neutral-300 hover:text-white cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Dashboard Top Header */}
@@ -752,14 +1287,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <div className="flex items-center gap-2 mb-2">
               <span className="w-2.5 h-2.5 rounded-full bg-[#AAFF00] animate-pulse" />
               <span className="text-[10px] sm:text-[11px] font-mono tracking-widest uppercase font-bold text-[#FF0054]">
-                STUDIO CONTROL PANEL // VIDEO CONTENT MANAGER
+                AGENCY OPERATIONS // OWNER DASHBOARD
               </span>
             </div>
             <h1 className="font-heading font-extrabold text-3xl sm:text-5xl uppercase tracking-tight">
-              VIDEO DASHBOARD<span className="text-[#FF0054]">.</span>
+              {adminSection === 'enquiries' ? 'PROJECT ENQUIRIES' : 'VIDEO DASHBOARD'}
+              <span className="text-[#FF0054]">.</span>
             </h1>
             <p className={`mt-1 text-xs sm:text-sm font-mono ${isLight ? 'text-[#5E5A53]' : 'text-neutral-400'}`}>
-              Replace, add, or remove YouTube links from every video section on ClipsLab Media.
+              {adminSection === 'enquiries'
+                ? 'Review incoming project briefs, manage consultation calls, and track client onboarding.'
+                : 'Replace, add, or remove YouTube links from every video section on ClipsLab Media.'}
             </p>
           </div>
 
@@ -798,34 +1336,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             {/* Security / Change Credentials Button */}
             <button
               onClick={async () => {
-                const currentUid = localStorage.getItem('clipslab_admin_uid') || 'harshit@5500';
-                const currentPwd = localStorage.getItem('clipslab_admin_pwd') || 'Harshit@#PUKU8924';
+                const currentUid = localStorage.getItem('clipslab_admin_uid') || '';
                 setNewUserId(currentUid);
-                setNewPassword(currentPwd);
+                setNewPassword('');
                 setIsCredsModalOpen(true);
 
-                // Fetch latest saved credentials live from server backend
                 try {
-                  const res = await fetch('/api/auth.php');
+                  const res = await fetch('/api/auth.php', {
+                    headers: {
+                      Authorization: `Bearer ${adminToken}`,
+                      'X-Admin-Token': adminToken,
+                    },
+                  });
                   if (res.ok) {
                     const data = await res.json();
-                    if (data && data.status === 'success') {
-                      if (data.userId) {
-                        setNewUserId(data.userId);
-                        localStorage.setItem('clipslab_admin_uid', data.userId);
-                      }
-                      if (data.password) {
-                        // Only overwrite local password if server has a custom password or local is still default
-                        if (data.password !== 'Harshit@#PUKU8924' || currentPwd === 'Harshit@#PUKU8924') {
-                          setNewPassword(data.password);
-                          localStorage.setItem('clipslab_admin_pwd', data.password);
-                        }
-                      }
+                    if (data && data.status === 'success' && data.userId) {
+                      setNewUserId(data.userId);
+                      localStorage.setItem('clipslab_admin_uid', data.userId);
                     }
                   }
-                } catch {
-                  // Fallback to local storage values
-                }
+                } catch {}
               }}
               className={`px-4 py-2.5 rounded-full text-xs font-mono uppercase tracking-wider border transition-all flex items-center gap-1.5 cursor-pointer ${
                 isLight
@@ -864,56 +1394,235 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* Quick Stats Summary Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mb-8">
-          <div className={`p-4 rounded-2xl border ${isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#121212] border-white/10'}`}>
+        {/* Top-Level Workspace Switcher + Real-Time Notification Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setAdminSection('enquiries');
+                setUnreadCount(0);
+              }}
+              className={`px-5 py-3 rounded-full text-xs font-heading font-bold uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer transition-all ${
+                adminSection === 'enquiries'
+                  ? 'bg-[#FF0054] text-white shadow-lg shadow-[#FF0054]/25'
+                  : isLight
+                  ? 'bg-white border border-[#E2DDD5] text-[#121212] hover:border-[#121212]'
+                  : 'bg-[#141414] border border-white/15 text-neutral-300 hover:text-white'
+              }`}
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span>Project Enquiries (CRM)</span>
+              {unreadCount > 0 && (
+                <span className="ml-1 px-2 py-0.5 rounded-full bg-white text-[#FF0054] text-[10px] font-mono font-extrabold">
+                  {unreadCount} NEW
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAdminSection('videos')}
+              className={`px-5 py-3 rounded-full text-xs font-heading font-bold uppercase tracking-wider inline-flex items-center gap-2 cursor-pointer transition-all ${
+                adminSection === 'videos'
+                  ? isLight
+                    ? 'bg-[#121212] text-white shadow-md'
+                    : 'bg-[#AAFF00] text-[#080808] shadow-glow-lime'
+                  : isLight
+                  ? 'bg-white border border-[#E2DDD5] text-[#121212] hover:border-[#121212]'
+                  : 'bg-[#141414] border border-white/15 text-neutral-300 hover:text-white'
+              }`}
+            >
+              <Film className="w-4 h-4" />
+              <span>Video & Showreel Manager</span>
+            </button>
+          </div>
+
+          {/* Live Watcher & Alert Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`px-3.5 py-2 rounded-full text-[11px] font-mono uppercase font-bold border inline-flex items-center gap-2 ${
+                isLight
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+              }`}
+              title={
+                liveStatus === 'stream'
+                  ? 'Connected via real-time push stream + background sync'
+                  : 'Connected via 5-second live background sync'
+              }
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
+              <span>{liveStatus === 'stream' ? 'Live • Instant Push' : 'Live • Auto Sync'}</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((s) => !s)}
+              className={`px-3.5 py-2 rounded-full text-[11px] font-mono uppercase font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                soundEnabled
+                  ? isLight
+                    ? 'bg-white border-[#E2DDD5] text-[#121212]'
+                    : 'bg-[#141414] border-white/15 text-white'
+                  : 'bg-neutral-500/10 border-neutral-500/20 text-neutral-400'
+              }`}
+              title="Toggle new enquiry audio chime"
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-[#FF0054]" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span>{soundEnabled ? 'Sound On' : 'Muted'}</span>
+            </button>
+
+            {desktopPermission !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={handleEnableDesktopAlerts}
+                className={`px-3.5 py-2 rounded-full text-[11px] font-mono uppercase font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  desktopPermission === 'granted'
+                    ? isLight
+                      ? 'bg-white border-[#E2DDD5] text-[#121212]'
+                      : 'bg-[#141414] border-white/15 text-[#AAFF00]'
+                    : 'bg-[#FF0054] text-white border-[#FF0054] hover:bg-[#e0004a]'
+                }`}
+                title="Browser & mobile PWA popup notifications"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                <span>{desktopPermission === 'granted' ? 'Device Alerts: ON' : 'Enable Device Alerts'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIsPhoneAlertModalOpen(true)}
+              className={`px-3.5 py-2 rounded-full text-[11px] font-mono uppercase font-bold border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                isPhonePushConfigured
+                  ? isLight
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:border-emerald-500'
+                    : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:border-emerald-400'
+                  : 'bg-[#121212] text-white border-[#121212] hover:bg-[#2a2a2a] dark:bg-white dark:text-[#121212] dark:border-white'
+              }`}
+              title="Receive instant push notifications on your phone even when browser is closed"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>{isPhonePushConfigured ? 'Phone Alerts: ON' : 'Phone Alerts'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTestLiveNotification}
+              className={`px-3 py-2 rounded-full text-[11px] font-mono uppercase font-bold border cursor-pointer transition-colors ${
+                isLight
+                  ? 'bg-white border-[#E2DDD5] text-[#5E5A53] hover:text-[#121212]'
+                  : 'bg-[#141414] border-white/15 text-neutral-300 hover:text-white'
+              }`}
+            >
+              Test Alert
+            </button>
+          </div>
+        </div>
+
+        {adminSection === 'enquiries' ? (
+          <EnquiriesManager
+            token={adminToken}
+            onUnauthorized={handleLogout}
+            onToast={showToast}
+            refreshSignal={enquiriesRefreshSignal}
+            focusEnquiryId={focusEnquiryId}
+            onClearUnread={() => setUnreadCount(0)}
+          />
+        ) : (
+          <>
+            {/* Quick Stats Summary Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4 mb-8">
+          <button
+            type="button"
+            onClick={() => setActiveTab('showreel')}
+            className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${isLight ? 'bg-white border-[#E2DDD5] hover:border-[#121212]' : 'bg-[#121212] border-white/10 hover:border-white/30'}`}
+          >
             <span className="text-[10px] font-mono uppercase text-[#7D766D] dark:text-neutral-400 block mb-1">
-              Featured Showreel
+              Hero Video Slider
             </span>
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#FF0054]" />
               <span className="font-heading font-bold text-sm uppercase truncate">
-                {parseVideoUrl(showreelVideoUrl).type === 'youtube' ? 'YouTube Active' : 'Active Reel'}
+                {heroSlides.filter((s) => !s.hidden).length}/{heroSlides.length} Live • 10s
               </span>
             </div>
-          </div>
+          </button>
 
-          <div className={`p-4 rounded-2xl border ${isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#121212] border-white/10'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('short-form');
+              setFormatFilter('all');
+            }}
+            className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${isLight ? 'bg-white border-[#E2DDD5] hover:border-[#121212]' : 'bg-[#121212] border-white/10 hover:border-white/30'}`}
+          >
             <span className="text-[10px] font-mono uppercase text-[#7D766D] dark:text-neutral-400 block mb-1">
-              9:16 Vertical Videos
+              01 • Short-Form Reels
             </span>
             <div className="flex items-center gap-2">
               <Smartphone className="w-4 h-4 text-[#FF0054]" />
-              <span className="font-heading font-bold text-lg">{verticalProjects.length} Videos</span>
+              <span className="font-heading font-bold text-lg">{shortFormProjects.length} Videos</span>
             </div>
-          </div>
+          </button>
 
-          <div className={`p-4 rounded-2xl border ${isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#121212] border-white/10'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('long-form');
+              setFormatFilter('all');
+            }}
+            className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${isLight ? 'bg-white border-[#E2DDD5] hover:border-[#121212]' : 'bg-[#121212] border-white/10 hover:border-white/30'}`}
+          >
             <span className="text-[10px] font-mono uppercase text-[#7D766D] dark:text-neutral-400 block mb-1">
-              16:9 Cinema Videos
+              02 • Long-Form Videos
             </span>
             <div className="flex items-center gap-2">
               <Monitor className="w-4 h-4 text-[#AAFF00]" />
-              <span className="font-heading font-bold text-lg">{widescreenProjects.length} Videos</span>
+              <span className="font-heading font-bold text-lg">{longFormProjects.length} Videos</span>
             </div>
-          </div>
+          </button>
 
-          <div className={`p-4 rounded-2xl border ${isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#121212] border-white/10'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('ai-ads');
+              setFormatFilter('all');
+            }}
+            className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer ${isLight ? 'bg-white border-[#E2DDD5] hover:border-[#121212]' : 'bg-[#121212] border-white/10 hover:border-white/30'}`}
+          >
             <span className="text-[10px] font-mono uppercase text-[#7D766D] dark:text-neutral-400 block mb-1">
-              Total Portfolio Videos
+              03 • AI Ads
+            </span>
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#FF0054]" />
+              <span className="font-heading font-bold text-lg">{aiAdProjects.length} Videos</span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('all');
+              setFormatFilter('all');
+            }}
+            className={`p-4 rounded-2xl border text-left transition-colors cursor-pointer col-span-2 sm:col-span-1 ${isLight ? 'bg-white border-[#E2DDD5] hover:border-[#121212]' : 'bg-[#121212] border-white/10 hover:border-white/30'}`}
+          >
+            <span className="text-[10px] font-mono uppercase text-[#7D766D] dark:text-neutral-400 block mb-1">
+              Total Portfolio
             </span>
             <div className="flex items-center gap-2">
               <Film className="w-4 h-4 text-[#638AFF]" />
               <span className="font-heading font-bold text-lg">{projects.length} Videos</span>
             </div>
-          </div>
+          </button>
         </div>
 
         {/* Section Navigation Tabs */}
         <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-8 scrollbar-none border-b border-[#E2DDD5] dark:border-white/10">
           <button
             onClick={() => setActiveTab('all')}
-            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 flex-shrink-0 ${
               activeTab === 'all'
                 ? isLight
                   ? 'bg-[#121212] text-white shadow-md'
@@ -922,13 +1631,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>All Video Ads ({projects.length})</span>
+            <span>All Videos ({projects.length})</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('vertical')}
-            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
-              activeTab === 'vertical'
+            onClick={() => setActiveTab('short-form')}
+            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 flex-shrink-0 ${
+              activeTab === 'short-form'
                 ? isLight
                   ? 'bg-[#121212] text-white shadow-md'
                   : 'bg-[#AAFF00] text-[#080808] shadow-glow-lime'
@@ -936,13 +1645,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             }`}
           >
             <Smartphone className="w-3.5 h-3.5 text-[#FF0054]" />
-            <span>9:16 Vertical ({verticalProjects.length})</span>
+            <span>Short-Form Reels ({shortFormProjects.length})</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('widescreen')}
-            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
-              activeTab === 'widescreen'
+            onClick={() => setActiveTab('long-form')}
+            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 flex-shrink-0 ${
+              activeTab === 'long-form'
                 ? isLight
                   ? 'bg-[#121212] text-white shadow-md'
                   : 'bg-[#AAFF00] text-[#080808] shadow-glow-lime'
@@ -950,12 +1659,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             }`}
           >
             <Monitor className="w-3.5 h-3.5 text-[#AAFF00]" />
-            <span>16:9 Widescreen ({widescreenProjects.length})</span>
+            <span>Long-Form Videos ({longFormProjects.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('ai-ads')}
+            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 flex-shrink-0 ${
+              activeTab === 'ai-ads'
+                ? isLight
+                  ? 'bg-[#121212] text-white shadow-md'
+                  : 'bg-[#AAFF00] text-[#080808] shadow-glow-lime'
+                : 'text-[#5E5A53] hover:text-[#121212] dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/5'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#FF0054]" />
+            <span>AI Ads ({aiAdProjects.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('showreel')}
-            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 flex-shrink-0 ${
               activeTab === 'showreel'
                 ? isLight
                   ? 'bg-[#121212] text-white shadow-md'
@@ -964,12 +1687,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             }`}
           >
             <Film className="w-3.5 h-3.5" />
-            <span>Featured Showreel</span>
+            <span>Hero Video Slider ({heroSlides.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab('add')}
-            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 flex-shrink-0 ${
               activeTab === 'add'
                 ? isLight
                   ? 'bg-[#121212] text-white shadow-md'
@@ -983,7 +1706,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           <button
             onClick={() => setActiveTab('export')}
-            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 ml-auto ${
+            className={`px-4 py-2 rounded-xl text-xs font-mono uppercase font-bold tracking-wider transition-all cursor-pointer flex items-center gap-2 ml-auto flex-shrink-0 ${
               activeTab === 'export'
                 ? isLight
                   ? 'bg-[#121212] text-white shadow-md'
@@ -996,31 +1719,111 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </button>
         </div>
 
-        {/* TAB 1, 2, 3: PROJECT VIDEOS LIST (All, Vertical, Widescreen) */}
-        {(activeTab === 'all' || activeTab === 'vertical' || activeTab === 'widescreen') && (
+        {/* TAB 1, 2, 3, 4: PROJECT VIDEOS LIST (All, Short-Form Reels, Long-Form Videos, AI Ads) */}
+        {(activeTab === 'all' ||
+          activeTab === 'short-form' ||
+          activeTab === 'long-form' ||
+          activeTab === 'ai-ads') && (
           <div className="space-y-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="font-heading font-extrabold text-xl uppercase tracking-tight">
-                  {activeTab === 'vertical'
-                    ? '9:16 Vertical Video Ads & Reels'
-                    : activeTab === 'widescreen'
-                    ? '16:9 Widescreen Commercials & Films'
-                    : 'All Video Sections & Ads'}
+                  {activeTab === 'short-form'
+                    ? '01 // Short-Form Reels'
+                    : activeTab === 'long-form'
+                    ? '02 // Long-Form Videos (16:9 & YouTube)'
+                    : activeTab === 'ai-ads'
+                    ? '03 // AI Ads & Brand Commercials'
+                    : 'All Video Sections (Short-Form, Long-Form & AI Ads)'}
                 </h2>
                 <p className="text-xs font-mono text-[#5E5A53] dark:text-neutral-400 mt-1">
-                  Edit video title / name, paste any YouTube link or MP4 URL, and click "Save Changes" to update across your website.
+                  Assign each video to Short-Form Reels, Long-Form Videos, or AI Ads, edit title/link/format, and click "Save Changes".
                 </p>
               </div>
 
-              <span className="text-xs font-mono px-3 py-1 rounded-full bg-black/5 dark:bg-white/10">
-                {displayedProjects.length} items
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div
+                  className={`inline-flex items-center p-1 rounded-xl border text-[10px] font-mono uppercase font-bold ${
+                    isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#141414] border-white/10'
+                  }`}
+                >
+                  {(['all', '9:16', '16:9'] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => setFormatFilter(fmt)}
+                      className={`px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                        formatFilter === fmt
+                          ? 'bg-[#FF0054] text-white'
+                          : isLight
+                          ? 'text-[#5E5A53] hover:text-[#121212]'
+                          : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      {fmt === 'all' ? 'All Formats' : fmt}
+                    </button>
+                  ))}
+                </div>
+
+                <span className="text-xs font-mono px-3 py-1 rounded-full bg-black/5 dark:bg-white/10">
+                  {displayedProjects.length} items
+                </span>
+              </div>
             </div>
 
+            {displayedProjects.length === 0 ? (
+              <div
+                className={`p-10 text-center rounded-3xl border border-dashed ${
+                  isLight ? 'bg-white/70 border-[#E2DDD5]' : 'bg-[#141414] border-white/15'
+                }`}
+              >
+                <p className="font-heading font-bold uppercase text-base mb-1.5">
+                  No videos in{' '}
+                  {activeTab === 'short-form'
+                    ? 'Short-Form Reels'
+                    : activeTab === 'long-form'
+                    ? 'Long-Form Videos'
+                    : activeTab === 'ai-ads'
+                    ? 'AI Ads'
+                    : 'this view'}{' '}
+                  yet
+                </p>
+                <p className="text-xs font-mono text-[#5E5A53] dark:text-neutral-400 max-w-md mx-auto mb-4">
+                  Add a new video directly to this section or change an existing video&apos;s Section dropdown under All Videos.
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAddForSection(
+                      activeTab === 'short-form'
+                        ? 'Short-Form Editing'
+                        : activeTab === 'long-form'
+                        ? 'Long-Form Editing'
+                        : 'AI Ad Production',
+                      activeTab === 'long-form' ? '16:9' : '9:16'
+                    )
+                  }
+                  className="px-5 py-2.5 rounded-full text-xs font-heading font-bold uppercase tracking-wider bg-[#FF0054] text-white hover:bg-[#e0004a] inline-flex items-center gap-2 cursor-pointer shadow-md"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>
+                    Add{' '}
+                    {activeTab === 'short-form'
+                      ? 'Short-Form Reel'
+                      : activeTab === 'long-form'
+                      ? 'Long-Form Video'
+                      : activeTab === 'ai-ads'
+                      ? 'AI Ad'
+                      : 'New Video'}
+                  </span>
+                </button>
+              </div>
+            ) : (
             <div className="grid grid-cols-1 gap-4 sm:gap-6">
               {displayedProjects.map((proj, idx) => {
-                const isVertical = proj.format === '9:16' || proj.aspectRatio === '9:16' || proj.aspectRatio === 'portrait';
+                const currentFormat = getProjectFormat(proj);
+                const currentSection = getProjectSection(proj);
+                const isVertical = currentFormat === '9:16';
                 const currentUrl = getProjectUrl(proj);
                 const currentTitle = getProjectTitle(proj);
                 const currentThumb = getProjectThumbnail(proj);
@@ -1097,10 +1900,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <span className="text-[10px] font-mono uppercase tracking-wider text-[#FF0054] font-bold">
-                              {proj.category}
+                              {PORTFOLIO_SECTIONS.find((s) => s.id === currentSection)?.label || proj.category}
                             </span>
                             <span className="text-[10px] font-mono text-[#7D766D] dark:text-neutral-400">
-                              • {isVertical ? '9:16 Vertical Reel' : '16:9 Cinema Ad'}
+                              • {isVertical ? '9:16 Vertical Reel' : '16:9 Widescreen'}
                             </span>
                           </div>
 
@@ -1158,6 +1961,48 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             )}
+                          </div>
+                        </div>
+
+                        {/* Section & Format Selectors */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase tracking-wider text-[#7D766D] dark:text-neutral-400 font-bold mb-1">
+                              Website Section
+                            </label>
+                            <select
+                              value={currentSection}
+                              onChange={(e) => handleSectionChange(proj.id, e.target.value as ServiceCategory)}
+                              className={`w-full px-3 py-2 rounded-xl text-xs font-mono border cursor-pointer ${
+                                isLight
+                                  ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                                  : 'bg-[#181818] border-white/15 text-white'
+                              }`}
+                            >
+                              {PORTFOLIO_SECTIONS.map((sec) => (
+                                <option key={sec.id} value={sec.id}>
+                                  {sec.code} • {sec.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] font-mono uppercase tracking-wider text-[#7D766D] dark:text-neutral-400 font-bold mb-1">
+                              Aspect Ratio / Format
+                            </label>
+                            <select
+                              value={currentFormat}
+                              onChange={(e) => handleFormatChange(proj.id, e.target.value as VideoFormat)}
+                              className={`w-full px-3 py-2 rounded-xl text-xs font-mono border cursor-pointer ${
+                                isLight
+                                  ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                                  : 'bg-[#181818] border-white/15 text-white'
+                              }`}
+                            >
+                              <option value="9:16">9:16 Vertical Reel</option>
+                              <option value="16:9">16:9 Widescreen / Long-Form</option>
+                            </select>
                           </div>
                         </div>
 
@@ -1308,22 +2153,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           </div>
                         </div>
 
-                        {/* YouTube detection status badge */}
-                        <div className="flex items-center gap-2 text-[10px] font-mono">
-                          {parsed.type === 'youtube' ? (
-                            <span className="text-red-500 font-bold flex items-center gap-1">
-                              ● YouTube Video Detected (ID: {parsed.videoId}) — Plays smoothly via embed player
-                            </span>
-                          ) : parsed.type === 'vimeo' ? (
-                            <span className="text-blue-400 font-bold flex items-center gap-1">
-                              ● Vimeo Video Detected
-                            </span>
-                          ) : (
-                            <span className="text-[#5E5A53] dark:text-neutral-400">
-                              Native / MP4 Video File
-                            </span>
-                          )}
-                        </div>
+                  <span className="text-[10px] font-mono">
+                    {parsed.type === 'youtube' ? (
+                      <span className="text-red-500 font-bold flex items-center gap-1">
+                        ● YouTube Video Detected (ID: {parsed.videoId}) — Plays smoothly via embed player
+                      </span>
+                    ) : parsed.type === 'vimeo' ? (
+                      <span className="text-blue-400 font-bold flex items-center gap-1">
+                        ● Vimeo Video Detected
+                      </span>
+                    ) : (
+                      <span className="text-[#5E5A53] dark:text-neutral-400">
+                        Native / MP4 Video File
+                      </span>
+                    )}
+                  </span>
 
                       </div>
 
@@ -1332,179 +2176,347 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 );
               })}
             </div>
+            )}
           </div>
         )}
 
-        {/* TAB 4: FEATURED SHOWREEL EDITOR */}
+        {/* TAB 4: HERO 2-VIDEO SLIDER EDITOR */}
         {activeTab === 'showreel' && (
-          <div className="max-w-4xl mx-auto space-y-6">
-            <div className="border-b pb-4 border-[#E2DDD5] dark:border-white/10">
-              <span className="text-xs font-mono font-bold uppercase tracking-widest text-[#FF0054]">
-                HERO & SHOWCASE
-              </span>
-              <h2 className="font-heading font-extrabold text-2xl sm:text-3xl uppercase tracking-tight mt-1">
-                Featured Showreel Video ("Visuals That Speak")
-              </h2>
-              <p className="text-xs font-mono text-[#5E5A53] dark:text-neutral-400 mt-1">
-                This video is showcased in the full-width player right below the hero section.
-              </p>
+          <div className="max-w-6xl mx-auto space-y-6">
+            <div className="border-b pb-4 border-[#E2DDD5] dark:border-white/10 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+              <div>
+                <span className="text-xs font-mono font-bold uppercase tracking-widest text-[#FF0054]">
+                  HOMEPAGE HERO SLIDER // 10S INTERVAL
+                </span>
+                <h2 className="font-heading font-extrabold text-2xl sm:text-3xl uppercase tracking-tight mt-1">
+                  Hero Section Video Slider (2 Videos)
+                </h2>
+                <p className="text-xs font-mono text-[#5E5A53] dark:text-neutral-400 mt-1">
+                  Manage both video cards in the Hero section. Hide either card anytime, or hide both to hide the entire video card section.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 self-start sm:self-end">
+                <span
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-mono font-bold uppercase border ${
+                    tempHeroSlides.filter((s) => !s.hidden).length === 0
+                      ? 'bg-[#FF0054]/10 text-[#FF0054] border-[#FF0054]/30'
+                      : isLight
+                        ? 'bg-white text-[#121212] border-[#E2DDD5]'
+                        : 'bg-[#141414] text-neutral-300 border-white/15'
+                  }`}
+                >
+                  {tempHeroSlides.filter((s) => !s.hidden).length} of {tempHeroSlides.length} cards visible
+                </span>
+              </div>
             </div>
 
-            {/* Current Showreel Live Preview */}
-            <div className={`p-6 rounded-3xl border ${isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#141414] border-white/10'}`}>
-              <div className="relative aspect-video rounded-2xl overflow-hidden bg-black mb-6 border border-white/10">
-                <img
-                  src={tempShowreelThumb || showreelThumbnail}
-                  alt="Showreel Preview"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                  <button
-                    onClick={() => onPlayVideo(tempShowreelUrl || showreelVideoUrl, 'Featured Showreel', '16:9')}
-                    className="w-14 h-14 rounded-full bg-[#FF0054] text-white flex items-center justify-center shadow-2xl shadow-[#FF0054]/40 hover:scale-110 transition-transform cursor-pointer"
-                  >
-                    <Play className="w-6 h-6 fill-current ml-0.5" />
-                  </button>
-                </div>
+            <form onSubmit={handleSaveHeroSlides} className="space-y-6">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {tempHeroSlides.map((slide, idx) => {
+                  const previewThumb = getEffectiveThumbnail(slide.videoUrl, slide.thumbnail || undefined);
+                  const parsedSlide = parseVideoUrl(slide.videoUrl, false);
+                  const isHidden = Boolean(slide.hidden);
+                  return (
+                    <div
+                      key={slide.id || idx}
+                      className={`p-5 sm:p-6 rounded-3xl border space-y-4 transition-opacity ${
+                        isHidden ? 'opacity-75' : ''
+                      } ${
+                        isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#141414] border-white/10'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-[#FF0054]">
+                              HERO SLIDE 0{idx + 1} {idx === 0 ? '• PRIMARY' : '• SECONDARY'}
+                            </span>
+                            {isHidden && (
+                              <span className="px-2 py-0.5 rounded-full text-[9px] font-mono font-bold uppercase bg-neutral-500/15 text-neutral-500 dark:text-neutral-300 border border-neutral-500/25">
+                                HIDDEN
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="font-heading font-extrabold text-lg uppercase tracking-tight">
+                            {idx === 0 ? 'First Video (0s - 10s)' : 'Second Video (10s - 20s)'}
+                          </h3>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleHeroSlideHidden(idx)}
+                            title={isHidden ? `Show Hero Card 0${idx + 1} on homepage` : `Hide Hero Card 0${idx + 1} from homepage`}
+                            className={`px-3.5 py-2 rounded-full text-[11px] font-mono uppercase font-bold border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                              isHidden
+                                ? 'bg-[#FF0054] text-white border-[#FF0054] hover:bg-[#e0004a]'
+                                : isLight
+                                  ? 'bg-[#F7F6F2] text-[#121212] border-[#E2DDD5] hover:border-[#FF0054]/40 hover:text-[#FF0054]'
+                                  : 'bg-[#1C1C1C] text-neutral-200 border-white/15 hover:border-[#FF0054]/50 hover:text-[#FF0054]'
+                            }`}
+                          >
+                            {isHidden ? (
+                              <>
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Unhide</span>
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5" />
+                                <span>Hide</span>
+                              </>
+                            )}
+                          </button>
+
+                          {slide.videoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => onPlayVideo(slide.videoUrl, slide.title || `Hero Video ${idx + 1}`, slide.format)}
+                              className="px-3.5 py-2 rounded-full text-[11px] font-mono uppercase font-bold bg-[#FF0054]/10 text-[#FF0054] hover:bg-[#FF0054] hover:text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>Test Play</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Live 16:10 Preview Box */}
+                      <div className="relative aspect-[16/10] rounded-2xl overflow-hidden bg-black border border-white/10">
+                        {isHidden && (
+                          <div className="absolute inset-0 z-20 bg-black/65 backdrop-blur-[2px] flex flex-col items-center justify-center text-white gap-1.5 pointer-events-none">
+                            <EyeOff className="w-6 h-6 text-[#FF0054]" />
+                            <span className="text-xs font-mono font-bold uppercase tracking-widest">
+                              Hidden From Homepage
+                            </span>
+                          </div>
+                        )}
+                        {slide.format === '9:16' ? (
+                          <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
+                            <img
+                              src={previewThumb}
+                              alt=""
+                              aria-hidden="true"
+                              className="absolute inset-0 w-full h-full object-cover blur-xl opacity-45 scale-110"
+                            />
+                            <img
+                              src={previewThumb}
+                              alt={slide.title}
+                              className="relative z-10 h-full w-auto aspect-[9/16] object-cover"
+                            />
+                          </div>
+                        ) : (
+                          <img
+                            src={previewThumb}
+                            alt={slide.title}
+                            className="w-full h-full object-cover"
+                          />
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20" />
+                        <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between text-white">
+                          <div className="min-w-0">
+                            <span className="text-[9px] font-mono uppercase tracking-widest text-[#FF0054] font-bold block">
+                              {slide.kicker || (idx === 0 ? 'WATCH STUDIO REEL' : 'FEATURED WORK')}
+                            </span>
+                            <span className="font-heading font-bold text-xs uppercase truncate block">
+                              {slide.title || 'Untitled Video'}
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded bg-black/75 border border-white/20 text-[9px] font-mono">
+                            {slide.format}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Quick Pick From Portfolio */}
+                      {projects.length > 0 && (
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase font-bold tracking-wider mb-1.5 text-[#5E5A53] dark:text-neutral-400">
+                            Quick Fill from Portfolio
+                          </label>
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              const picked = projects.find((p) => p.id === e.target.value);
+                              if (!picked) return;
+                              const pickedUrl = picked.fullVideoUrl || picked.videoPreviewUrl;
+                              const pickedFormat: VideoFormat =
+                                picked.format === '9:16' || picked.aspectRatio === '9:16' ? '9:16' : '16:9';
+                              updateTempHeroSlide(idx, {
+                                title: picked.title,
+                                kicker: picked.category.toUpperCase(),
+                                videoUrl: pickedUrl,
+                                thumbnail: getEffectiveThumbnail(pickedUrl, picked.thumbnail),
+                                format: pickedFormat,
+                              });
+                            }}
+                            className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono border cursor-pointer ${
+                              isLight
+                                ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                                : 'bg-[#181818] border-white/15 text-white'
+                            }`}
+                          >
+                            <option value="">-- Select an existing portfolio video --</option>
+                            {projects.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.title} ({p.format || '16:9'})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {/* Video URL */}
+                      <div>
+                        <label className="block text-xs font-mono uppercase font-bold tracking-wider mb-1.5">
+                          Video URL (YouTube / Shorts / Vimeo / MP4)
+                        </label>
+                        <input
+                          type="text"
+                          value={slide.videoUrl}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const parsed = parseVideoUrl(val);
+                            const isShorts = val.toLowerCase().includes('/shorts/');
+                            updateTempHeroSlide(idx, {
+                              videoUrl: val,
+                              thumbnail: parsed.type === 'youtube' && parsed.thumbnailUrl ? parsed.thumbnailUrl : slide.thumbnail,
+                              format: isShorts ? '9:16' : slide.format,
+                            });
+                          }}
+                          placeholder="e.g. https://www.youtube.com/watch?v=... or /assets/sample-reel.mp4"
+                          className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono border ${
+                            isLight
+                              ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black focus:border-[#121212]'
+                              : 'bg-[#181818] border-white/15 text-white focus:border-[#AAFF00]'
+                          }`}
+                        />
+                      </div>
+
+                      {/* Title + Kicker + Format */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-mono uppercase font-bold tracking-wider mb-1.5">
+                            Caption Title
+                          </label>
+                          <input
+                            type="text"
+                            value={slide.title}
+                            onChange={(e) => updateTempHeroSlide(idx, { title: e.target.value })}
+                            placeholder="Video caption shown in hero"
+                            className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono border ${
+                              isLight
+                                ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                                : 'bg-[#181818] border-white/15 text-white'
+                            }`}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-mono uppercase font-bold tracking-wider mb-1.5">
+                            Format
+                          </label>
+                          <select
+                            value={slide.format}
+                            onChange={(e) => updateTempHeroSlide(idx, { format: e.target.value as VideoFormat })}
+                            className={`w-full px-3 py-2.5 rounded-xl text-xs font-mono border ${
+                              isLight
+                                ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                                : 'bg-[#181818] border-white/15 text-white'
+                            }`}
+                          >
+                            <option value="16:9">16:9 Widescreen</option>
+                            <option value="9:16">9:16 Vertical</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-mono uppercase font-bold tracking-wider mb-1.5">
+                          Small Pink Label
+                        </label>
+                        <input
+                          type="text"
+                          value={slide.kicker}
+                          onChange={(e) => updateTempHeroSlide(idx, { kicker: e.target.value })}
+                          placeholder="WATCH STUDIO REEL"
+                          className={`w-full px-3.5 py-2.5 rounded-xl text-xs font-mono border ${
+                            isLight
+                              ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                              : 'bg-[#181818] border-white/15 text-white'
+                          }`}
+                        />
+                      </div>
+
+                      {/* Thumbnail */}
+                      <div>
+                        <label className="block text-[11px] font-mono uppercase font-bold tracking-wider mb-1.5">
+                          Custom Thumbnail / Poster
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={slide.thumbnail}
+                            onChange={(e) => updateTempHeroSlide(idx, { thumbnail: e.target.value })}
+                            placeholder="Image URL or upload file"
+                            className={`flex-1 min-w-[180px] px-3.5 py-2.5 rounded-xl text-xs font-mono border ${
+                              isLight
+                                ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                                : 'bg-[#181818] border-white/15 text-white'
+                            }`}
+                          />
+                          <label className="px-3.5 py-2.5 rounded-xl text-[11px] font-heading font-bold uppercase tracking-wider bg-[#FF0054] text-white hover:bg-[#e0004a] inline-flex items-center gap-1.5 cursor-pointer">
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Upload</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) {
+                                  handleImageFileUpload(file, (dataUrl) => {
+                                    updateTempHeroSlide(idx, { thumbnail: dataUrl });
+                                    showToast(`🖼️ Thumbnail uploaded for Slide 0${idx + 1}. Click Save Hero Videos Live.`);
+                                  });
+                                }
+                              }}
+                            />
+                          </label>
+                          {parsedSlide.type === 'youtube' && parsedSlide.videoId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                updateTempHeroSlide(idx, {
+                                  thumbnail: `https://img.youtube.com/vi/${parsedSlide.videoId}/hqdefault.jpg`,
+                                });
+                                showToast(`🎯 Fetched YouTube thumbnail for Slide 0${idx + 1}!`);
+                              }}
+                              className="px-3 py-2.5 rounded-xl text-[11px] font-mono uppercase font-bold border border-red-500/25 text-red-500 hover:bg-red-500/10 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>YouTube</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
 
-              <form onSubmit={handleSaveShowreel} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-mono uppercase font-bold tracking-wider mb-2">
-                    YouTube Video URL for Showreel
-                  </label>
-                  <input
-                    type="text"
-                    value={tempShowreelUrl}
-                    onChange={(e) => {
-                      setTempShowreelUrl(e.target.value);
-                      const p = parseVideoUrl(e.target.value);
-                      if (p.type === 'youtube' && p.thumbnailUrl) {
-                        setTempShowreelThumb(p.thumbnailUrl);
-                      }
-                    }}
-                    placeholder="e.g. https://www.youtube.com/watch?v=VIDEO_ID or https://youtu.be/..."
-                    className={`w-full px-4 py-3 rounded-xl text-xs font-mono border ${
-                      isLight
-                        ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black focus:border-[#121212]'
-                        : 'bg-[#181818] border-white/15 text-white focus:border-[#AAFF00]'
-                    }`}
-                  />
-                  <p className="text-[11px] font-mono text-[#5E5A53] dark:text-neutral-400 mt-1">
-                    Accepts standard YouTube links, Shorts, Vimeo, or direct .mp4 files.
-                  </p>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label className="block text-xs font-mono uppercase font-bold tracking-wider">
-                      Custom Poster / Thumbnail Image
-                    </label>
-                    <span className="text-[11px] font-mono text-[#5E5A53] dark:text-neutral-400">
-                      Upload from computer or paste image URL
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                    <div className="relative flex-grow">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-neutral-400">
-                        <Link2 className="w-4 h-4" />
-                      </div>
-                      <input
-                        type="text"
-                        value={tempShowreelThumb}
-                        onChange={(e) => setTempShowreelThumb(e.target.value)}
-                        placeholder="Paste image URL (https://...) or click Upload File"
-                        className={`w-full pl-9 pr-3 py-3 rounded-xl text-xs font-mono border ${
-                          isLight
-                            ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black focus:border-[#121212]'
-                            : 'bg-[#181818] border-white/15 text-white focus:border-[#AAFF00]'
-                        }`}
-                      />
-                    </div>
-
-                    <label className="px-5 py-3 rounded-xl text-xs font-heading font-bold uppercase tracking-wider bg-[#FF0054] text-white hover:bg-[#e0004a] flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all flex-shrink-0">
-                      <Upload className="w-4 h-4 stroke-[2.5]" />
-                      <span>Upload Image File</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            handleImageFileUpload(file, (dataUrl) => {
-                              setTempShowreelThumb(dataUrl);
-                              showToast('🖼️ Poster image uploaded! Click "Save Showreel Link" to apply.');
-                            });
-                          }
-                        }}
-                      />
-                    </label>
-
-                    {parseVideoUrl(tempShowreelUrl).type === 'youtube' && parseVideoUrl(tempShowreelUrl).videoId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const p = parseVideoUrl(tempShowreelUrl);
-                          if (p.videoId) {
-                            const ytThumb = `https://img.youtube.com/vi/${p.videoId}/hqdefault.jpg`;
-                            setTempShowreelThumb(ytThumb);
-                            showToast(`🎯 Fetched YouTube video thumbnail for Showreel!`);
-                          }
-                        }}
-                        className="px-4 py-3 rounded-xl text-xs font-mono uppercase font-bold border border-red-500/25 text-red-500 hover:bg-red-500/10 flex items-center gap-1.5 cursor-pointer shadow-sm transition-all flex-shrink-0"
-                        title="Fetch YouTube video thumbnail"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                        <span>Fetch from YouTube</span>
-                      </button>
-                    )}
-                  </div>
-
-                  {tempShowreelThumb && (
-                    <div className="mt-3 flex items-center gap-3">
-                      <div className="w-20 h-12 rounded-lg overflow-hidden border border-[#E2DDD5] dark:border-white/10 bg-black flex-shrink-0">
-                        <img src={tempShowreelThumb} alt="Showreel poster preview" className="w-full h-full object-cover" />
-                      </div>
-                      <span className="text-[11px] font-mono text-emerald-500 font-bold flex items-center gap-1">
-                        <Check className="w-3.5 h-3.5" />
-                        Custom Poster Image Ready
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setTempShowreelThumb('')}
-                        className="text-[10px] font-mono text-red-500 underline ml-auto cursor-pointer"
-                      >
-                        Reset to Default
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-3 pt-2">
-                  <button
-                    type="submit"
-                    className="px-6 py-3 rounded-full text-xs font-heading font-bold uppercase tracking-wider bg-[#FF0054] text-white hover:bg-[#e0004a] flex items-center gap-2 cursor-pointer shadow-md"
-                  >
-                    <Save className="w-4 h-4 stroke-[2.5]" />
-                    <span>Save Showreel Link</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onPlayVideo(tempShowreelUrl || showreelVideoUrl, 'Featured Showreel', '16:9')}
-                    className={`px-5 py-3 rounded-full text-xs font-heading font-semibold uppercase tracking-wider border transition-colors cursor-pointer ${
-                      isLight
-                        ? 'bg-white border-[#E2DDD5] hover:bg-[#EFECE6]'
-                        : 'bg-[#161616] border-white/15 hover:bg-white/10'
-                    }`}
-                  >
-                    Test Play
-                  </button>
-                </div>
-              </form>
-            </div>
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="submit"
+                  className="px-7 py-3.5 rounded-full text-xs font-heading font-bold uppercase tracking-wider bg-[#FF0054] text-white hover:bg-[#e0004a] inline-flex items-center gap-2 cursor-pointer shadow-md"
+                >
+                  <Save className="w-4 h-4 stroke-[2.5]" />
+                  <span>Save Hero Videos Live</span>
+                </button>
+                <span className="text-xs font-mono text-[#5E5A53] dark:text-neutral-400">
+                  Changes appear immediately in the Hero slider on the homepage and persist on the server.
+                </span>
+              </div>
+            </form>
           </div>
         )}
 
@@ -1543,6 +2555,46 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 />
               </div>
 
+              {/* 3-Section Picker */}
+              <div>
+                <label className="block text-xs font-mono uppercase font-bold tracking-wider mb-2">
+                  Website Section *
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {PORTFOLIO_SECTIONS.map((sec) => {
+                    const isSelected = normalizeProjectCategory(newCategory) === sec.id;
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        onClick={() => {
+                          setNewCategory(sec.id);
+                          setNewFormat(sec.defaultFormat);
+                        }}
+                        className={`p-3 rounded-2xl border text-left cursor-pointer transition-all ${
+                          isSelected
+                            ? 'bg-[#FF0054] text-white border-[#FF0054] shadow-md'
+                            : isLight
+                            ? 'bg-[#F7F6F2] border-[#E2DDD5] hover:border-[#121212]'
+                            : 'bg-[#181818] border-white/10 text-neutral-300 hover:border-white/30'
+                        }`}
+                      >
+                        <span
+                          className={`text-[10px] font-mono font-bold uppercase block ${
+                            isSelected ? 'text-white/85' : 'text-[#FF0054]'
+                          }`}
+                        >
+                          Section {sec.code}
+                        </span>
+                        <span className="font-heading font-bold text-xs uppercase block mt-0.5">
+                          {sec.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Format Switcher: 9:16 vs 16:9 */}
               <div>
                 <label className="block text-xs font-mono uppercase font-bold tracking-wider mb-2">
@@ -1576,7 +2628,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     }`}
                   >
                     <Monitor className="w-4 h-4" />
-                    <span>16:9 Cinema Widescreen</span>
+                    <span>16:9 Widescreen / Long-Form</span>
                   </button>
                 </div>
               </div>
@@ -1869,8 +2921,247 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
           </div>
         )}
+          </>
+        )}
 
       </div>
+
+      {/* Phone Push Alerts Setup Modal */}
+      {isPhoneAlertModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm overflow-y-auto">
+          <div
+            className={`w-full max-w-lg p-6 rounded-3xl border shadow-2xl transition-colors my-8 ${
+              isLight ? 'bg-white border-[#E2DDD5] text-[#121212]' : 'bg-[#141414] border-white/20 text-white'
+            }`}
+          >
+            <div className="flex items-center justify-between pb-4 mb-4 border-b border-[#E2DDD5] dark:border-white/10">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-full bg-[#FF0054]/10 text-[#FF0054] flex items-center justify-center">
+                  <Smartphone className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="font-heading font-extrabold text-sm sm:text-base uppercase tracking-tight">
+                    Phone Push Alerts
+                  </h3>
+                  <p className="text-[10px] font-mono text-[#5E5A53] dark:text-neutral-400">
+                    Instant alerts on iPhone & Android even when the browser is closed
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPhoneAlertModalOpen(false)}
+                className="p-1.5 rounded-full text-neutral-400 hover:text-[#FF0054] cursor-pointer"
+                aria-label="Close phone alerts modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePhoneAlerts} className="space-y-4">
+              {/* Master Toggle */}
+              <label
+                className={`flex items-center justify-between p-3.5 rounded-2xl border cursor-pointer ${
+                  isLight ? 'bg-[#F7F6F2] border-[#E2DDD5]' : 'bg-[#1C1C1C] border-white/10'
+                }`}
+              >
+                <div>
+                  <span className="font-heading font-bold text-xs uppercase block">
+                    Enable Instant Phone Push Alerts
+                  </span>
+                  <span className="text-[11px] font-mono text-[#5E5A53] dark:text-neutral-400">
+                    Ping your phone immediately whenever a client submits Start a Project
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={phoneAlertConfig.enabled}
+                  onChange={(e) =>
+                    setPhoneAlertConfig((prev) => ({ ...prev, enabled: e.target.checked }))
+                  }
+                  className="w-4 h-4 accent-[#FF0054] cursor-pointer"
+                />
+              </label>
+
+              {/* Option 1: ntfy (Free iOS/Android App) */}
+              <div
+                className={`p-4 rounded-2xl border space-y-2.5 ${
+                  isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#181818] border-white/10'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-xs font-heading font-bold uppercase flex items-center gap-1.5">
+                    <BellRing className="w-3.5 h-3.5 text-[#FF0054]" />
+                    <span>1. ntfy Mobile App (Free iOS & Android)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleGenerateNtfyTopic}
+                    className="px-2.5 py-1 rounded-full text-[10px] font-mono uppercase font-bold bg-[#FF0054]/10 text-[#FF0054] hover:bg-[#FF0054] hover:text-white transition-colors cursor-pointer"
+                  >
+                    Generate Private Topic
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={phoneAlertConfig.ntfyTopic}
+                    onChange={(e) =>
+                      setPhoneAlertConfig((prev) => ({ ...prev, ntfyTopic: e.target.value }))
+                    }
+                    placeholder="e.g. clipslab-alerts-9x7k2m"
+                    className={`flex-1 px-3 py-2 text-xs font-mono rounded-xl border outline-none ${
+                      isLight
+                        ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                        : 'bg-[#121212] border-white/15 text-white'
+                    }`}
+                  />
+                  {phoneAlertConfig.ntfyTopic && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(phoneAlertConfig.ntfyTopic);
+                        setCopiedNtfyTopic(true);
+                        setTimeout(() => setCopiedNtfyTopic(false), 2000);
+                      }}
+                      className={`px-3 py-2 rounded-xl text-[11px] font-mono uppercase font-bold border cursor-pointer inline-flex items-center gap-1 ${
+                        isLight
+                          ? 'bg-[#F7F6F2] border-[#E2DDD5] text-[#121212]'
+                          : 'bg-[#121212] border-white/15 text-white'
+                      }`}
+                    >
+                      {copiedNtfyTopic ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedNtfyTopic ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <p className="text-[11px] font-mono text-[#5E5A53] dark:text-neutral-400 leading-relaxed">
+                  Install the free <strong>ntfy</strong> app on your phone, tap <strong>+</strong>, and enter this exact topic name.
+                  {phoneAlertConfig.ntfyTopic && (
+                    <>
+                      {' '}
+                      Or open{' '}
+                      <a
+                        href={`${phoneAlertConfig.ntfyServer || 'https://ntfy.sh'}/${encodeURIComponent(
+                          phoneAlertConfig.ntfyTopic
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline text-[#FF0054] inline-flex items-center gap-0.5"
+                      >
+                        ntfy.sh/{phoneAlertConfig.ntfyTopic}
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </>
+                  )}
+                </p>
+              </div>
+
+              {/* Option 2: Telegram Bot */}
+              <div
+                className={`p-4 rounded-2xl border space-y-2.5 ${
+                  isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#181818] border-white/10'
+                }`}
+              >
+                <span className="text-xs font-heading font-bold uppercase block">
+                  2. Telegram Bot Alert (Optional)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={phoneAlertConfig.telegramBotToken}
+                    onChange={(e) =>
+                      setPhoneAlertConfig((prev) => ({
+                        ...prev,
+                        telegramBotToken: e.target.value,
+                      }))
+                    }
+                    placeholder="Bot Token (from @BotFather)"
+                    className={`px-3 py-2 text-xs font-mono rounded-xl border outline-none ${
+                      isLight
+                        ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                        : 'bg-[#121212] border-white/15 text-white'
+                    }`}
+                  />
+                  <input
+                    type="text"
+                    value={phoneAlertConfig.telegramChatId}
+                    onChange={(e) =>
+                      setPhoneAlertConfig((prev) => ({ ...prev, telegramChatId: e.target.value }))
+                    }
+                    placeholder="Your Telegram Chat ID"
+                    className={`px-3 py-2 text-xs font-mono rounded-xl border outline-none ${
+                      isLight
+                        ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                        : 'bg-[#121212] border-white/15 text-white'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {/* Option 3: Custom Webhook */}
+              <div
+                className={`p-4 rounded-2xl border space-y-2 ${
+                  isLight ? 'bg-white border-[#E2DDD5]' : 'bg-[#181818] border-white/10'
+                }`}
+              >
+                <span className="text-xs font-heading font-bold uppercase block">
+                  3. Custom Webhook URL (Optional)
+                </span>
+                <input
+                  type="url"
+                  value={phoneAlertConfig.webhookUrl}
+                  onChange={(e) =>
+                    setPhoneAlertConfig((prev) => ({ ...prev, webhookUrl: e.target.value }))
+                  }
+                  placeholder="https://... (WhatsApp gateway, Make, Zapier, Discord)"
+                  className={`w-full px-3 py-2 text-xs font-mono rounded-xl border outline-none ${
+                    isLight
+                      ? 'bg-[#F7F6F2] border-[#E2DDD5] text-black'
+                      : 'bg-[#121212] border-white/15 text-white'
+                  }`}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={isTestingPhoneAlert}
+                  onClick={() => handleTriggerPhoneTestPush(true)}
+                  className={`px-4 py-2.5 rounded-full text-xs font-mono uppercase font-bold border inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                    isLight
+                      ? 'bg-white border-[#E2DDD5] text-[#121212] hover:border-[#FF0054] hover:text-[#FF0054]'
+                      : 'bg-[#1C1C1C] border-white/15 text-white hover:border-[#FF0054] hover:text-[#FF0054]'
+                  }`}
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>{isTestingPhoneAlert ? 'Sending...' : 'Send Test Phone Alert'}</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPhoneAlertModalOpen(false)}
+                    className="px-4 py-2.5 rounded-full text-xs font-mono uppercase border cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingPhoneAlerts}
+                    className="px-5 py-2.5 rounded-full text-xs font-heading font-bold uppercase bg-[#FF0054] text-white hover:bg-[#e0004a] transition-colors cursor-pointer inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{isSavingPhoneAlerts ? 'Saving...' : 'Save Phone Alerts'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Change Admin Credentials Modal */}
       {isCredsModalOpen && (

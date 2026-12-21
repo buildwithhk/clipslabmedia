@@ -1,5 +1,11 @@
-export type ProjectCategory = 
+export type ServiceCategory =
+  | 'Short-Form Editing'
+  | 'Long-Form Editing'
+  | 'AI Ad Production';
+
+export type ProjectCategory =
   | 'All'
+  | ServiceCategory
   | 'AI Commercials & Advertisements'
   | 'Product Films'
   | 'Cinematic Brand Films'
@@ -9,6 +15,16 @@ export type ProjectCategory =
 
 export type VideoFormat = '16:9' | '9:16';
 export type FormatFilter = 'all' | '16:9' | '9:16';
+
+export interface HeroSlideItem {
+  id: string;
+  kicker: string;
+  title: string;
+  videoUrl: string;
+  thumbnail: string;
+  format: VideoFormat;
+  hidden?: boolean;
+}
 
 export interface ProjectItem {
   id: string;
@@ -39,15 +55,21 @@ export interface ProjectItem {
 }
 
 export interface ServiceItem {
+  id: string;
   number: string;
   title: string;
+  tagline: string;
   shortDescription: string;
   extendedDescription: string;
+  targetAudience: string[];
   keyDeliverables: string[];
   idealFor: string;
   turnaroundTime: string;
+  visualDirection: string;
+  cta: string;
   accentColor: string;
   iconName: string;
+  portfolioCategory: ServiceCategory;
 }
 
 export interface CreativeProcessStep {

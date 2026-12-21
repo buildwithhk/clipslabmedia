@@ -24,15 +24,8 @@ export const CampaignJourney: React.FC<CampaignJourneyProps> = ({ onPlanCampaign
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Section Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-12 sm:mb-16 gap-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 sm:mb-10 gap-6">
           <div>
-            <div
-              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-mono uppercase tracking-widest font-bold mb-4 border ${
-                isLight ? 'bg-white border-[#E5E0D8] text-[#390099]' : 'bg-[#161616] border-white/10 text-[#FF0054]'
-              }`}
-            >
-              <span>CAMPAIGN ARCHITECTURE</span>
-            </div>
             <h2 className="font-heading font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.05] uppercase">
               FROM PRODUCT IDEA<br />
               <span className="font-editorial-serif italic font-normal lowercase text-[#FF0054]">

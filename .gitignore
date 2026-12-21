@@ -22,3 +22,8 @@ Thumbs.db
 # Persistent user data on live server (immune to Git deploy wipes)
 public/api/*.user.*
 dist/api/*.user.*
+public/api/data/*.sqlite*
+public/api/data/.auth_secret
+public/api/data/phone_alerts.json
+public/api/db_config.user.php
+local-data/

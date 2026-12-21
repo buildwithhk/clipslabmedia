@@ -77,19 +77,14 @@ export const Showreel: React.FC<ShowreelProps> = ({ onOpenFullScreen }) => {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Section Header */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between mb-6 sm:mb-8 gap-6">
+        <div className="flex flex-col md:flex-row md:items-end justify-between mb-5 sm:mb-6 gap-6">
           <div>
-            <div
-              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-[10px] sm:text-[11px] font-mono tracking-widest uppercase font-bold mb-3 sm:mb-4 border ${
-                isLight
-                  ? 'bg-[#FFFFFF] border-[#E2DDD5] text-[#121212]'
-                  : 'bg-[#161616] border-white/10 text-[#FF0054]'
-              }`}
-            >
-              <span>FEATURED SHOWREEL // 2026</span>
-            </div>
             <h2 className="font-heading font-extrabold text-3xl sm:text-5xl lg:text-6xl tracking-tight leading-[1.05] uppercase">
-              VISUALS THAT SPEAK<span className="text-[#FF0054]">.</span>
+              VISUALS THAT SPEAK{' '}
+              <span className="font-editorial-serif italic font-normal lowercase tracking-normal text-[#FF0054]">
+                for themselves
+              </span>
+              <span className="text-[#FF0054]">.</span>
             </h2>
           </div>
 
@@ -99,7 +94,7 @@ export const Showreel: React.FC<ShowreelProps> = ({ onOpenFullScreen }) => {
                 isLight ? 'text-[#5E5A53]' : 'text-neutral-400'
               }`}
             >
-              A selection of creative experiments, cinematic films and brand-focused visual storytelling.
+              A selection of creative work produced by ClipsLab Media.
             </p>
           </div>
         </div>
